@@ -1,0 +1,1721 @@
+package cn.nfctoolbox.presentation
+
+import android.content.Context
+import android.graphics.Bitmap
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import cn.nfctoolbox.AppContainer
+import cn.nfctoolbox.cardops.*
+import cn.nfctoolbox.core.AccessCardNumberCodec
+import cn.nfctoolbox.core.CandidateUidMatch
+import cn.nfctoolbox.core.HexUtils.hexToByteArray
+import cn.nfctoolbox.core.HexUtils.toHexString
+import cn.nfctoolbox.core.UidFormatBreakdown
+import cn.nfctoolbox.data.*
+import cn.nfctoolbox.domain.*
+import cn.nfctoolbox.external.*
+import cn.nfctoolbox.model.*
+import cn.nfctoolbox.nfc.LocalNfcControllerProfile
+import cn.nfctoolbox.nfc.TagHandle
+import cn.nfctoolbox.protocol.NdefCodec
+import cn.nfctoolbox.protocol.Ntag424SdmAndUltralightCCrypto
+import cn.nfctoolbox.protocol.Ntag424SdmVerifyResult
+import cn.nfctoolbox.root.CardEmulationHceService
+import cn.nfctoolbox.root.EmulationActiveTier
+import cn.nfctoolbox.root.ExternalRfFieldReceiver
+import cn.nfctoolbox.root.NfcQuickAppWidget
+import cn.nfctoolbox.root.RfFieldEvent
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+enum class ActiveTagMode {
+    READ_INSPECT,
+    WRITE_SINGLE_NDEF,
+    WRITE_ASCII_MIRROR_URL,
+    BATCH_WRITE,
+    COPY_READ_SOURCE,
+    COPY_WRITE_TARGET,
+    FORMAT_BLANK_NDEF,
+    ERASE_TAG_DATA,
+    LOCK_READ_ONLY,
+    SEAL_UFUID_CARD,
+    NTAG_SET_PASSWORD,
+    NTAG_CLEAR_PASSWORD,
+    MIFARE_READ_DUMP,
+    MIFARE_WRITE_DUMP,
+    MIFARE_WRITE_UID_BLOCK0,
+    MIFARE_DETECT_MAGIC_GENERATION,
+    MIFARE_VALUE_BLOCK_OP,
+    ROLLING_CODE_SNAPSHOT_BEFORE,
+    ROLLING_CODE_COMPARE_AFTER,
+    DESFIRE_INSPECT_APPS,
+    NTAG_WRITE_RAW_BIN,
+    ULTRALIGHT_C_3DES_AUTH,
+    RF_STABILITY_BENCHMARK,
+    WRITE_ALIPAY_TOUCH_TAG,
+    READ_ALIPAY_BLUE_RING_TEMPLATE
+}
+
+data class PendingValueBlockRequest(
+    val sectorIndex: Int = 1,
+    val blockInSector: Int = 0,
+    val keyHex: String = "",
+    val useKeyB: Boolean = true,
+    val initNewValue: Int? = null,
+    val deltaIncrement: Int = 0,
+    val addressByte: Byte = 0x01
+)
+
+data class PendingNtagPasswordRequest(
+    val password4Hex: String = "",
+    val pack2Hex: String = "0000",
+    val startProtectedPage: Int = 4,
+    val protectReadAlso: Boolean = false
+)
+
+data class PendingAsciiMirrorRequest(
+    val baseUrlWithQueryKey: String = "https://example.com/nfc?m="
+)
+
+data class ToolboxUiState(
+    val activeMode: ActiveTagMode = ActiveTagMode.READ_INSPECT,
+    val busy: Boolean = false,
+    val statusBannerZh: String = "请将 NFC 卡片贴近手机背面感应区",
+    val latestReport: TagInspectionReport? = null,
+    val latestReportJson: String = "",
+    val latestReportSummaryZh: String = "",
+    val pendingWriteRecords: List<NdefRecordModel> = emptyList(),
+    val pendingWriteBudget: NdefBudgetReport? = null,
+    val verifyAfterWrite: Boolean = true,
+    val latestDump: MifareCardDump? = null,
+    val rollingCodeBaselineDump: MifareCardDump? = null,
+    val latestRollingCodeReport: RollingCodeAuditReport? = null,
+    val latestMagicGeneration: MagicCardGeneration? = null,
+    val latestValueBlockInt: Int? = null,
+    val latestDesfireDetail: DesfireCardDetail? = null,
+    val latestRfBenchmark: RfBenchmarkReport? = null,
+    val latestNtagBinInspection: NtagBinInspection? = null,
+    val latestNtag424VerifyResult: Ntag424SdmVerifyResult? = null,
+    val latestDiffItems: List<BlockDiffItem> = emptyList(),
+    val latestParsedScheme: ParsedSchemeResult? = null,
+    val latestQrSvg: String? = null,
+    val latestBarcodeSvg: String? = null,
+    val pendingMagicUid4Hex: String = "12345678",
+    val pendingUltralightCKey16Hex: String = "",
+    val pendingNtagRawBinBytes: ByteArray? = null,
+    val pendingNtagBinWriteCc: Boolean = false,
+    val pendingNtagBinApplyLock: Boolean = false,
+    val writeDumpIncludeBlock0: Boolean = true,
+    val writeDumpIncludeTrailers: Boolean = false,
+    val selectedMifareSectors: Set<Int>? = null,
+    val selectedCategoryFilter: String = "ALL",
+    val activeEmulationTier: EmulationActiveTier = EmulationActiveTier.NONE,
+    val latestSelfTapDiagnosis: SelfTapDiagnosis? = null,
+    val alipayBlueRingTemplate: AlipayBlueRingTemplateConfig = AlipayBlueRingTemplateConfig(),
+    val alipayRingHistory: List<AlipayRingHistoryItem> = emptyList(),
+    val latestAlipayRingBuild: AlipayRingBuildResult? = null,
+    val latestDecodedAlipayRing: DecodedAlipayRingInfo? = null,
+    val pendingAlipayLockPolicy: AlipayTagLockPolicy = AlipayTagLockPolicy.LEAVE_UNLOCKED,
+    val pendingAlipayPassword4Hex: String = "",
+    val unrestrictedExpertMode: Boolean = false,
+    val latestRawExternalResponseHex: String = "",
+    val exportedMfkey32LogText: String = "",
+    val latestMultiSectorAssessment: MultiSectorEmulationAssessment? = null,
+    val latestDeviceLoadSnapshot: DeviceLoadSnapshot? = null,
+    val latestClassificationEvidence: CardClassificationEvidence? = null,
+    val latestLfIdScanResult: LfIdCardScanResult? = null,
+    val latestDetectionLogs: List<ReaderAuthDetectionEntry> = emptyList(),
+    val pendingValueBlockReq: PendingValueBlockRequest = PendingValueBlockRequest(),
+    val pendingNtagPwdReq: PendingNtagPasswordRequest = PendingNtagPasswordRequest(),
+    val pendingAsciiMirrorReq: PendingAsciiMirrorRequest = PendingAsciiMirrorRequest()
+)
+
+/**
+ * 面向后续 UI 阶段（Compose / Material3）的 100% 全量业务逻辑状态中枢：
+ * 完整暴露 A1–A20、B1–B30、C1–C5、D1–D6、E1–E6、F1–F15、交通全明细与防改守卫、
+ * PixelCardEmulator 同款 Android 15+ 免 Root / Root 读后实时模拟、本机免卡自刷回环、
+ * 支付宝小蓝环一键制作与二维码离线解码、本机 NFC 芯片硬件识别、温控负压多线程密钥导入、
+ * M1 多扇区按需读写、卡品智能分类及 AES-256-GCM 离线加密备份。
+ */
+class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(ToolboxUiState())
+    val uiState: StateFlow<ToolboxUiState> = _uiState.asStateFlow()
+
+    // 底层硬件、本机芯片型号、外部读卡器场强、Root/免Root状态、扫描进度、APDU 日志与批处理流
+    val localChipProfile: LocalNfcControllerProfile = c.localChipProfile
+    val externalRfFieldState: StateFlow<RfFieldEvent> = ExternalRfFieldReceiver.fieldState
+    val keyScanTuningConfig: StateFlow<KeyScanTuningConfig> = c.loadGovernor.tuningConfig
+    val hardwareStatus = c.nfcController.hardwareStatus
+    val rootState = c.rootManager.rootState
+    val nciLogs = c.rootManager.nciLogs
+    val apduTraceLogs = c.rawIoEngine.traceLogs
+    val batchState = c.batchCoordinator.state
+    val mifareScanProgress: StateFlow<KeyScanProgress> = c.mifareEngine.scanProgress
+    val hceReceivedVirtualWrites: StateFlow<List<NdefRecordModel>> = CardEmulationHceService.receivedVirtualWrites
+
+    // 外接专业设备流（532 / 532Pro / 熊猫🐼2代 / 熊猫🐼3代Pro / 熊猫🐼3代Ultra / 熊猫🐼青春版 / 654 / 122 / 变色龙 / Chameleon Ultra）
+    val supportedExternalModels: List<ExternalReaderModel> = c.externalReaderHub.supportedModelsCatalog
+    val discoveredExternalDevices: StateFlow<List<DiscoveredExternalDevice>> = c.externalReaderHub.discoveredDevices
+    val connectedExternalReader: StateFlow<ConnectedExternalReaderStatus> = c.externalReaderHub.connectedStatus
+    val externalAutoProbeReport: StateFlow<ExternalAutoProbeReport?> = c.externalReaderHub.latestAutoProbeReport
+    val externalHardwareSlots: StateFlow<List<HardwareEmulatorSlotInfo>> = c.externalReaderHub.hardwareSlots
+    val userCustomReaderProfiles: StateFlow<List<UserCustomReaderProfile>> = c.externalReaderHub.userCustomProfiles
+
+    // 标准化 6 层卡品自动分类规范表 + Room 持久化全表响应式数据流
+    val standardClassificationRulebook: List<CardClassificationRuleSpec> = CardProductClassifier.STANDARD_RULEBOOK
+    val cardCategories = c.historyAndTemplateRepo.categoriesFlow.stateIn(viewModelScope, SharingStarted.Lazily, CardProductClassifier.BUILT_IN_CATEGORIES)
+    val readHistory = c.historyAndTemplateRepo.readHistoryFlow.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+    val filteredReadHistory = combine(readHistory, _uiState.map { it.selectedCategoryFilter }.distinctUntilChanged()) { items, cat ->
+        if (cat.isBlank() || cat == "ALL") items else items.filter { it.categoryCode == cat }
+    }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+    val writeHistory = c.historyAndTemplateRepo.writeHistoryFlow.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+    val templates = c.historyAndTemplateRepo.templatesFlow.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+    val cardAliases = c.historyAndTemplateRepo.aliasesFlow.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+    val xiaomiDevices = c.database.xiaomiDeviceDao().observeAll().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+    val savedKeys = c.database.keyDictionaryDao().observeAll().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+    val savedDumps = c.database.mifareDumpDao().observeAll().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+    val savedWorkflows = c.database.taskWorkflowDao().observeAll().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+    val emulationSlots = c.database.emulationCardSlotDao().observeAll().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    // 中国高频生活预设库与帮助知识库
+    val chinaLifestylePresets: List<ChinaQuickPreset> = ChinaLifestyleAndSmartHomeEngine.BUILTIN_CHINA_PRESETS
+    val helpKnowledgeArticles: List<HelpArticle> = HelpKnowledgeBase.ARTICLES
+
+    private var cachedCopySourceTag: TagHandle? = null
+    private var activeTagJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            merge(c.nfcController.discoveredTags, c.externalReaderHub.externalTags)
+                .collect { tag -> handleDiscoveredTag(tag) }
+        }
+    }
+
+    fun switchMode(mode: ActiveTagMode) {
+        c.nfcController.skipSystemNdefCheck = mode in setOf(
+            ActiveTagMode.MIFARE_READ_DUMP,
+            ActiveTagMode.MIFARE_WRITE_DUMP,
+            ActiveTagMode.MIFARE_WRITE_UID_BLOCK0,
+            ActiveTagMode.MIFARE_DETECT_MAGIC_GENERATION,
+            ActiveTagMode.MIFARE_VALUE_BLOCK_OP,
+            ActiveTagMode.ROLLING_CODE_SNAPSHOT_BEFORE,
+            ActiveTagMode.ROLLING_CODE_COMPARE_AFTER,
+            ActiveTagMode.SEAL_UFUID_CARD,
+            ActiveTagMode.FORMAT_BLANK_NDEF
+        )
+        _uiState.update { it.copy(activeMode = mode, statusBannerZh = "当前模式：${mode.name}，请贴近卡片") }
+    }
+
+    /** 随时取消耗时较长的 M1 多扇区密钥字典读取任务 */
+    fun cancelCurrentTagOperation() {
+        activeTagJob?.cancel()
+        _uiState.update { it.copy(busy = false, statusBannerZh = "已取消当前读卡/扫描任务") }
+    }
+
+    // ==================== 1. NFC 贴卡全模式异步路由处理 ====================
+
+    private fun handleDiscoveredTag(tag: TagHandle) {
+        activeTagJob?.cancel()
+        activeTagJob = viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(busy = true) }
+            val userKeys = c.database.keyDictionaryDao().getAllKeysHex()
+            val uidHex = tag.uid.toHexString()
+            val alias = c.database.cardAliasDao().findByUid(uidHex)?.aliasName
+
+            when (_uiState.value.activeMode) {
+                ActiveTagMode.READ_INSPECT -> {
+                    val report = c.tagInspector.inspect(tag, userKeys, alias)
+                    val classEv = CardProductClassifier.classifyInspectedReportDetailed(report)
+                    c.historyAndTemplateRepo.recordTagRead(report, overrideCategoryCode = classEv.categoryCode)
+                    val multiAssessment = c.loadGovernor.assessMultiSectorEmulation(report)
+                    val decodedAlipay = AlipayTouchAndRingEngine.inspectExistingAlipayRing(report.ndefRecords)
+                    _uiState.update {
+                        it.copy(
+                            busy = false,
+                            latestReport = report,
+                            latestReportJson = c.tagInspector.exportReportJson(report),
+                            latestReportSummaryZh = c.tagInspector.formatReportSummaryZh(report),
+                            latestMultiSectorAssessment = multiAssessment,
+                            latestClassificationEvidence = classEv,
+                            latestDecodedAlipayRing = decodedAlipay,
+                            statusBannerZh = "读取完成 [${classEv.categoryNameZh}]：${report.cardModelDetailZh} (${report.uidColonHex})" +
+                                (report.transitCardInfo?.let { " · ⚠️ 交通卡严禁修改" } ?: " · 可点击「实时模拟」或「复制」")
+                        )
+                    }
+                }
+
+                ActiveTagMode.WRITE_SINGLE_NDEF -> {
+                    val records = _uiState.value.pendingWriteRecords
+                    val res = c.ndefOpsEngine.writeRecordsWithVerification(tag, records, _uiState.value.verifyAfterWrite)
+                    res.onSuccess { v ->
+                        c.historyAndTemplateRepo.recordTagWrite(v.targetUidHex, "单次写入", records, v.verifiedMatch)
+                        _uiState.update { it.copy(busy = false, activeMode = ActiveTagMode.READ_INSPECT, statusBannerZh = v.messageZh) }
+                    }.onFailure { e ->
+                        _uiState.update { it.copy(busy = false, statusBannerZh = "写入失败：${e.message}") }
+                    }
+                }
+
+                ActiveTagMode.WRITE_ASCII_MIRROR_URL -> {
+                    val baseUrl = _uiState.value.pendingAsciiMirrorReq.baseUrlWithQueryKey
+                    val res = c.ultralightEngine.writeUrlWithHardwareAsciiMirror(tag, baseUrl)
+                    _uiState.update {
+                        it.copy(
+                            busy = false,
+                            activeMode = ActiveTagMode.READ_INSPECT,
+                            statusBannerZh = res.getOrElse { e -> "ASCII 硬件镜像写入失败：${e.message}" }
+                        )
+                    }
+                }
+
+                ActiveTagMode.BATCH_WRITE -> {
+                    val ok = c.batchCoordinator.onTagTappedInBatch(tag)
+                    if (ok) {
+                        c.historyAndTemplateRepo.recordTagWrite(uidHex, "批量写入", c.batchCoordinator.state.value.recordsToWrite, true)
+                    }
+                    _uiState.update { it.copy(busy = false, statusBannerZh = c.batchCoordinator.state.value.lastMessageZh) }
+                }
+
+                ActiveTagMode.COPY_READ_SOURCE -> {
+                    cachedCopySourceTag = tag
+                    _uiState.update {
+                        it.copy(busy = false, activeMode = ActiveTagMode.COPY_WRITE_TARGET, statusBannerZh = "已读取源卡 ($uidHex)，请贴上目标空白/CUID 卡")
+                    }
+                }
+
+                ActiveTagMode.COPY_WRITE_TARGET -> {
+                    val src = cachedCopySourceTag
+                    if (src == null) {
+                        _uiState.update { it.copy(busy = false, statusBannerZh = "请先读取源卡") }
+                    } else {
+                        val res = c.ndefOpsEngine.cloneCardSmart(src, tag, userKeys, cloneUidBlock0IfPossible = true)
+                        _uiState.update { it.copy(busy = false, statusBannerZh = res.getOrElse { e -> "复制失败：${e.message}" }) }
+                    }
+                }
+
+                ActiveTagMode.FORMAT_BLANK_NDEF -> {
+                    val res = c.ndefOpsEngine.formatBlankNdef(tag)
+                    _uiState.update {
+                        it.copy(busy = false, statusBannerZh = res.fold({ "NDEF 格式化成功 ($uidHex)" }, { e -> "格式化失败：${e.message}" }))
+                    }
+                }
+
+                ActiveTagMode.ERASE_TAG_DATA -> {
+                    val res = c.ndefOpsEngine.eraseTagData(tag, userKeys)
+                    _uiState.update {
+                        it.copy(busy = false, statusBannerZh = res.fold({ "卡片数据区清空成功 ($uidHex)" }, { e -> "清空失败：${e.message}" }))
+                    }
+                }
+
+                ActiveTagMode.LOCK_READ_ONLY -> {
+                    val res = c.ultralightEngine.lockTagReadOnlyPermanently(tag)
+                    _uiState.update {
+                        it.copy(busy = false, statusBannerZh = res.fold({ "已永久锁定卡片为只读 ($uidHex)" }, { e -> "锁定失败：${e.message}" }))
+                    }
+                }
+
+                ActiveTagMode.SEAL_UFUID_CARD -> {
+                    val res = MagicCardOps.sealUfuidCardPermanently(tag)
+                    _uiState.update {
+                        it.copy(busy = false, statusBannerZh = res.fold({ "UFUID 永久封卡完成 ($uidHex)" }, { e -> "UFUID 封卡失败：${e.message}" }))
+                    }
+                }
+
+                ActiveTagMode.NTAG_SET_PASSWORD -> {
+                    val req = _uiState.value.pendingNtagPwdReq
+                    val pwdBytes = runCatching { req.password4Hex.hexToByteArray() }.getOrElse { ByteArray(0) }
+                    val packBytes = runCatching { req.pack2Hex.hexToByteArray() }.getOrElse { byteArrayOf(0, 0) }
+                    val res = c.ultralightEngine.configureNtagPassword(
+                        tag = tag,
+                        password4Bytes = pwdBytes,
+                        pack2Bytes = packBytes,
+                        protectBothReadAndWrite = req.protectReadAlso,
+                        startProtectedPage = req.startProtectedPage
+                    )
+                    _uiState.update {
+                        it.copy(busy = false, statusBannerZh = res.fold({ "NTAG 密码保护设置成功 ($uidHex)" }, { e -> "设置密码失败：${e.message}" }))
+                    }
+                }
+
+                ActiveTagMode.NTAG_CLEAR_PASSWORD -> {
+                    val req = _uiState.value.pendingNtagPwdReq
+                    val pwdBytes = runCatching { req.password4Hex.hexToByteArray() }.getOrElse { ByteArray(0) }
+                    val res = c.ultralightEngine.clearNtagPassword(tag, pwdBytes)
+                    _uiState.update {
+                        it.copy(busy = false, statusBannerZh = res.fold({ "已解除 NTAG 密码保护 ($uidHex)" }, { e -> "解除密码失败：${e.message}" }))
+                    }
+                }
+
+                ActiveTagMode.MIFARE_READ_DUMP -> {
+                    val cooldown = c.loadGovernor.tuningConfig.value.rfAttemptCooldownMs
+                    val selectedSecs = _uiState.value.selectedMifareSectors
+                    c.mifareEngine.readFullDumpSuspend(
+                        tag = tag,
+                        dictionaryKeysHex = userKeys,
+                        selectedSectors = selectedSecs,
+                        rfAttemptCooldownMs = cooldown
+                    ).onSuccess { dump ->
+                        val staticAudit = RollingCodeAuditor.auditSingleCardDump(dump)
+                        val multiAssessment = _uiState.value.latestReport?.let { rep ->
+                            c.loadGovernor.assessMultiSectorEmulation(rep, dump)
+                        }
+                        c.database.mifareDumpDao().upsert(
+                            MifareDumpEntity(
+                                title = "M1_${dump.uidHex}_${System.currentTimeMillis() % 10000}",
+                                uidHex = dump.uidHex,
+                                cardSizeBytes = dump.cardSizeBytes,
+                                mctContent = DumpAndKeyCodec.exportToMctText(dump)
+                            )
+                        )
+                        _uiState.update {
+                            it.copy(
+                                busy = false,
+                                latestDump = dump,
+                                latestRollingCodeReport = staticAudit,
+                                latestMultiSectorAssessment = multiAssessment ?: it.latestMultiSectorAssessment,
+                                statusBannerZh = "扇区转储成功：${dump.sectors.size} 扇区 (${staticAudit.riskLevel.labelZh})"
+                            )
+                        }
+                    }.onFailure { e ->
+                        _uiState.update { it.copy(busy = false, statusBannerZh = "扇区读取失败：${e.message}") }
+                    }
+                }
+
+                ActiveTagMode.MIFARE_WRITE_DUMP -> {
+                    val dump = _uiState.value.latestDump
+                    if (dump == null) {
+                        _uiState.update { it.copy(busy = false, statusBannerZh = "尚未选择要写入的 Dump") }
+                    } else {
+                        val res = c.mifareEngine.writeDumpToTarget(
+                            targetTag = tag,
+                            sourceDump = dump,
+                            targetKeysHex = userKeys,
+                            writeBlock0Uid = _uiState.value.writeDumpIncludeBlock0,
+                            writeSectorTrailers = _uiState.value.writeDumpIncludeTrailers,
+                            selectedSectors = _uiState.value.selectedMifareSectors
+                        )
+                        _uiState.update {
+                            it.copy(busy = false, statusBannerZh = res.fold({ n -> "成功写入 $n 个数据块" }, { e -> "写 Dump 失败：${e.message}" }))
+                        }
+                    }
+                }
+
+                ActiveTagMode.MIFARE_WRITE_UID_BLOCK0 -> {
+                    val res = c.mifareEngine.writeBlock0MagicUid(tag, _uiState.value.pendingMagicUid4Hex.hexToByteArray(), knownKeysHex = userKeys)
+                    _uiState.update {
+                        it.copy(busy = false, statusBannerZh = res.getOrElse { e -> "0 扇区改写失败：${e.message}" })
+                    }
+                }
+
+                ActiveTagMode.MIFARE_DETECT_MAGIC_GENERATION -> {
+                    val magicGen = MagicCardOps.detectMagicCardGeneration(tag, userKeys)
+                    _uiState.update {
+                        it.copy(busy = false, latestMagicGeneration = magicGen, statusBannerZh = "魔术白卡探测结果：${magicGen.labelZh}")
+                    }
+                }
+
+                ActiveTagMode.MIFARE_VALUE_BLOCK_OP -> {
+                    val req = _uiState.value.pendingValueBlockReq
+                    val res = c.mifareEngine.operateValueBlock(
+                        tag = tag,
+                        sectorIndex = req.sectorIndex,
+                        blockInSector = req.blockInSector,
+                        keyHex = req.keyHex,
+                        useKeyB = req.useKeyB,
+                        initNewValue = req.initNewValue,
+                        deltaIncrement = req.deltaIncrement,
+                        addressByte = req.addressByte
+                    )
+                    res.onSuccess { currentVal ->
+                        _uiState.update {
+                            it.copy(busy = false, latestValueBlockInt = currentVal, statusBannerZh = "值块操作成功：当前计数值/余额 = $currentVal")
+                        }
+                    }.onFailure { e ->
+                        _uiState.update { it.copy(busy = false, statusBannerZh = "值块操作失败：${e.message}") }
+                    }
+                }
+
+                ActiveTagMode.ROLLING_CODE_SNAPSHOT_BEFORE -> {
+                    c.mifareEngine.readFullDumpSuspend(tag, userKeys).onSuccess { dump ->
+                        _uiState.update {
+                            it.copy(
+                                busy = false,
+                                rollingCodeBaselineDump = dump,
+                                activeMode = ActiveTagMode.ROLLING_CODE_COMPARE_AFTER,
+                                statusBannerZh = "已采集刷卡前快照 ($uidHex)，请在真实门禁刷一次母卡后再贴回手机检测"
+                            )
+                        }
+                    }.onFailure { e ->
+                        _uiState.update { it.copy(busy = false, statusBannerZh = "采集基准快照失败：${e.message}") }
+                    }
+                }
+
+                ActiveTagMode.ROLLING_CODE_COMPARE_AFTER -> {
+                    val before = _uiState.value.rollingCodeBaselineDump
+                    if (before == null) {
+                        _uiState.update { it.copy(busy = false, statusBannerZh = "请先采集刷卡前基准快照") }
+                    } else {
+                        c.mifareEngine.readFullDumpSuspend(tag, userKeys).onSuccess { after ->
+                            val audit = RollingCodeAuditor.auditBeforeAndAfterSwipe(before, after)
+                            _uiState.update {
+                                it.copy(
+                                    busy = false,
+                                    latestRollingCodeReport = audit,
+                                    activeMode = ActiveTagMode.READ_INSPECT,
+                                    statusBannerZh = audit.adviceZh
+                                )
+                            }
+                        }.onFailure { e ->
+                            _uiState.update { it.copy(busy = false, statusBannerZh = "刷卡后读取失败：${e.message}") }
+                        }
+                    }
+                }
+
+                ActiveTagMode.DESFIRE_INSPECT_APPS -> {
+                    VicinityFeliCaDesfireEngine.inspectDesfireCard(tag).onSuccess { detail ->
+                        _uiState.update {
+                            it.copy(
+                                busy = false,
+                                latestDesfireDetail = detail,
+                                statusBannerZh = "DESFire 解析成功：预估容量 ${detail.estimatedStorageBytes}B，发现 ${detail.applicationIdsHex.size} 个 AID 应用"
+                            )
+                        }
+                    }.onFailure { e ->
+                        _uiState.update { it.copy(busy = false, statusBannerZh = "DESFire 解析失败：${e.message}") }
+                    }
+                }
+
+                ActiveTagMode.NTAG_WRITE_RAW_BIN -> {
+                    val bin = _uiState.value.pendingNtagRawBinBytes
+                    if (bin == null) {
+                        _uiState.update { it.copy(busy = false, statusBannerZh = "请先选择有效的 NTAG .bin 镜像文件") }
+                    } else {
+                        val res = NtagRawBinEngine.writeRawBinSafelyToNtag(
+                            targetTag = tag,
+                            binBytes = bin,
+                            writeCcPage3 = _uiState.value.pendingNtagBinWriteCc,
+                            applyLockBytesLast = _uiState.value.pendingNtagBinApplyLock,
+                            ultralightEngine = c.ultralightEngine
+                        )
+                        _uiState.update {
+                            it.copy(
+                                busy = false,
+                                activeMode = ActiveTagMode.READ_INSPECT,
+                                statusBannerZh = res.getOrElse { e -> "NTAG .bin 烧录失败：${e.message}" }
+                            )
+                        }
+                    }
+                }
+
+                ActiveTagMode.ULTRALIGHT_C_3DES_AUTH -> {
+                    val keyBytes = runCatching { _uiState.value.pendingUltralightCKey16Hex.hexToByteArray() }.getOrElse { ByteArray(0) }
+                    val res = Ntag424SdmAndUltralightCCrypto.authenticateUltralightC3Des(tag, keyBytes)
+                    _uiState.update {
+                        it.copy(busy = false, statusBannerZh = res.getOrElse { e -> "Ultralight C 认证失败：${e.message}" })
+                    }
+                }
+
+                ActiveTagMode.RF_STABILITY_BENCHMARK -> {
+                    val bench = c.rawIoEngine.benchmarkTagRfStability(tag, rounds = 25)
+                    _uiState.update {
+                        it.copy(
+                            busy = false,
+                            latestRfBenchmark = bench,
+                            statusBannerZh = "射频压测完成：成功率 ${bench.successRatePercent}%，平均耗时 ${"%.1f".format(bench.avgLatencyMs)}ms — ${bench.signalGradeZh}"
+                        )
+                    }
+                }
+
+                ActiveTagMode.WRITE_ALIPAY_TOUCH_TAG -> {
+                    val buildRes = _uiState.value.latestAlipayRingBuild
+                    if (buildRes == null) {
+                        _uiState.update { it.copy(busy = false, statusBannerZh = "请先上传收钱码图片或输入收款链接生成小蓝环载荷") }
+                    } else {
+                        val pwd4 = runCatching { _uiState.value.pendingAlipayPassword4Hex.hexToByteArray() }
+                            .getOrElse { ByteArray(4) }
+                        val firstUserKey = userKeys.firstOrNull().orEmpty()
+                        val res = AlipayTouchAndRingEngine.writeAlipayTouchTagSafely(
+                            targetTag = tag,
+                            buildResult = buildRes,
+                            lockPolicy = _uiState.value.pendingAlipayLockPolicy,
+                            password4BytesIfNeeded = pwd4,
+                            ndefOps = c.ndefOpsEngine,
+                            ultralightEngine = c.ultralightEngine,
+                            mifareEngine = c.mifareEngine,
+                            userConfiguredM1KeyHex = firstUserKey
+                        )
+                        res.onSuccess { msg ->
+                            c.historyAndTemplateRepo.recordTagWrite(uidHex, "制作支付宝碰一碰标签", buildRes.records, true)
+                            _uiState.update { it.copy(busy = false, activeMode = ActiveTagMode.READ_INSPECT, statusBannerZh = msg) }
+                        }.onFailure { e ->
+                            _uiState.update { it.copy(busy = false, statusBannerZh = "制作支付宝碰一碰失败：${e.message}") }
+                        }
+                    }
+                }
+
+                ActiveTagMode.READ_ALIPAY_BLUE_RING_TEMPLATE -> {
+                    val report = c.tagInspector.inspect(tag, userKeys, alias)
+                    val decodedAlipay = AlipayTouchAndRingEngine.inspectExistingAlipayRing(report.ndefRecords)
+                    AlipayTouchAndRingEngine.extractTemplateFromPhysicalBlueRing(report.ndefRecords).onSuccess { extractedTpl ->
+                        // 若用户此前已扫码/输入了自己的新收款码参数，则优先保留用户的新收款码并套入刚从实体蓝环读出的商家模板+参数；
+                        // 若用户尚未输入新收款码，则直接用实体蓝环内原有的码值自动补齐标准双步骤待写数据！
+                        val userExistingToken = _uiState.value.latestAlipayRingBuild?.extractedCodeToken.orEmpty()
+                        val autoBuild = AlipayTouchAndRingEngine.buildAlipayRingFromInput(
+                            rawQrUrlOrCode = userExistingToken,
+                            templateConfig = extractedTpl
+                        ).getOrNull()
+                        val updatedHistory = if (autoBuild != null) {
+                            prependAlipayHistory(_uiState.value.alipayRingHistory, autoBuild)
+                        } else _uiState.value.alipayRingHistory
+
+                        _uiState.update {
+                            it.copy(
+                                busy = false,
+                                activeMode = if (autoBuild != null) ActiveTagMode.WRITE_ALIPAY_TOUCH_TAG else ActiveTagMode.READ_INSPECT,
+                                latestReport = report,
+                                latestDecodedAlipayRing = decodedAlipay,
+                                alipayBlueRingTemplate = extractedTpl,
+                                latestAlipayRingBuild = autoBuild ?: it.latestAlipayRingBuild,
+                                pendingWriteRecords = autoBuild?.records ?: it.pendingWriteRecords,
+                                alipayRingHistory = updatedHistory,
+                                statusBannerZh = if (autoBuild != null) {
+                                    "已从 NFC 蓝环读取补充完成（参数: ${autoBuild.extractedCodeToken}），可直接贴新卡写入！"
+                                } else {
+                                    "${extractedTpl.sourceDescriptionZh}，请继续扫码或粘贴您的收款码完成拼接"
+                                }
+                            )
+                        }
+                    }.onFailure { e ->
+                        _uiState.update {
+                            it.copy(
+                                busy = false,
+                                activeMode = ActiveTagMode.READ_INSPECT,
+                                latestReport = report,
+                                statusBannerZh = "NFC 读取蓝环提取失败：${e.message}"
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ==================== 2. NDEF 写入、容量预算、动态镜像、批量写卡、密码与魔术卡参数配置 ====================
+
+    fun setVerifyAfterWrite(enabled: Boolean) {
+        _uiState.update { it.copy(verifyAfterWrite = enabled) }
+    }
+
+    fun prepareWriteRecords(records: List<NdefRecordModel>, alsoGenerateQrBackup: Boolean = true) {
+        val budget = NdefCapacityEstimator.estimateBudget(records)
+        val qrSvg = if (alsoGenerateQrBackup && records.isNotEmpty()) {
+            runCatching { QrBarcodeGenerator.generateQrSvg(QrBarcodeGenerator.ndefModelToQrPayload(records.first())) }.getOrNull()
+        } else null
+        _uiState.update {
+            it.copy(
+                activeMode = ActiveTagMode.WRITE_SINGLE_NDEF,
+                pendingWriteRecords = records,
+                pendingWriteBudget = budget,
+                latestQrSvg = qrSvg,
+                statusBannerZh = "已准备 ${records.size} 条记录 (占 ${budget.type2TlvTotalBytes} 字节)，请贴卡写入"
+            )
+        }
+    }
+
+    fun prepareAsciiMirrorUrlWrite(baseUrlWithQueryKey: String) {
+        _uiState.update {
+            it.copy(
+                activeMode = ActiveTagMode.WRITE_ASCII_MIRROR_URL,
+                pendingAsciiMirrorReq = PendingAsciiMirrorRequest(baseUrlWithQueryKey),
+                statusBannerZh = "已准备 NTAG21x 硬件 UID+刷卡计数器动态镜像 URL，请贴近 NTAG213/215/216 标签"
+            )
+        }
+    }
+
+    fun startBatchWrite(records: List<NdefRecordModel>, targetCount: Int = 0, skipDuplicateUid: Boolean = true) {
+        c.batchCoordinator.startBatch(records, targetCount, skipDuplicateUid)
+        _uiState.update {
+            it.copy(activeMode = ActiveTagMode.BATCH_WRITE, statusBannerZh = c.batchCoordinator.state.value.lastMessageZh)
+        }
+    }
+
+    fun stopBatchWrite() {
+        c.batchCoordinator.stopBatch()
+        _uiState.update { it.copy(activeMode = ActiveTagMode.READ_INSPECT, statusBannerZh = "已退出批量连续写卡模式") }
+    }
+
+    fun configurePendingMagicUid(uid4Hex: String) {
+        _uiState.update {
+            it.copy(
+                activeMode = ActiveTagMode.MIFARE_WRITE_UID_BLOCK0,
+                pendingMagicUid4Hex = uid4Hex.replace(":", "").trim().uppercase(),
+                statusBannerZh = "已准备将魔术卡 UID 改写为 $uid4Hex，请贴近 CUID/Gen1a/Gen3 卡片"
+            )
+        }
+    }
+
+    fun configurePendingValueBlockOperation(req: PendingValueBlockRequest) {
+        _uiState.update {
+            it.copy(
+                activeMode = ActiveTagMode.MIFARE_VALUE_BLOCK_OP,
+                pendingValueBlockReq = req,
+                statusBannerZh = "已准备对扇区 ${req.sectorIndex} 块 ${req.blockInSector} 执行值块操作，请贴卡"
+            )
+        }
+    }
+
+    fun configurePendingNtagPassword(req: PendingNtagPasswordRequest, clearPasswordMode: Boolean = false) {
+        val mode = if (clearPasswordMode) ActiveTagMode.NTAG_CLEAR_PASSWORD else ActiveTagMode.NTAG_SET_PASSWORD
+        _uiState.update {
+            it.copy(activeMode = mode, pendingNtagPwdReq = req, statusBannerZh = "请贴近 NTAG21x 标签以${if (clearPasswordMode) "解除" else "设置"}密码保护")
+        }
+    }
+
+    fun selectDumpForWriting(dump: MifareCardDump, includeBlock0: Boolean = true, includeTrailers: Boolean = false) {
+        _uiState.update {
+            it.copy(
+                activeMode = ActiveTagMode.MIFARE_WRITE_DUMP,
+                latestDump = dump,
+                writeDumpIncludeBlock0 = includeBlock0,
+                writeDumpIncludeTrailers = includeTrailers,
+                statusBannerZh = "已选中 Dump (${dump.uidHex})，请贴近目标卡片写入"
+            )
+        }
+    }
+
+    // ==================== 3. 音乐唱片、全平台 Scheme、远程规则热更新、小米/华为一碰连、生活贴与挪车码 ====================
+
+    fun parseAndPrepareMusicVinyl(shareInput: String, style: VinylWriteStyle = VinylWriteStyle.SCHEME_PLUS_AAR) {
+        val parsed = c.schemeAndMusicEngine.parseShareLinkToScheme(shareInput)
+        c.schemeAndMusicEngine.buildMusicVinylRecords(shareInput, style).onSuccess { recs ->
+            _uiState.update { it.copy(latestParsedScheme = parsed) }
+            prepareWriteRecords(recs)
+        }.onFailure { e ->
+            _uiState.update { it.copy(statusBannerZh = "音乐链接解析失败：${e.message}") }
+        }
+    }
+
+    fun parseAndPrepareAppScheme(shareInput: String, includeAar: Boolean = true) {
+        val parsed = c.schemeAndMusicEngine.parseShareLinkToScheme(shareInput)
+        if (parsed != null) {
+            val recs = listOf(
+                NdefRecordModel.AppLaunch(
+                    packageName = parsed.matchedRule.packageName,
+                    customSchemeUri = parsed.generatedSchemeUri,
+                    includeAar = includeAar
+                )
+            )
+            _uiState.update { it.copy(latestParsedScheme = parsed) }
+            prepareWriteRecords(recs)
+        } else {
+            _uiState.update { it.copy(statusBannerZh = "未能从输入口令识别到受支持的 App 链接，可先尝试展开短链") }
+        }
+    }
+
+    fun expandShortUrlAndPrepareScheme(shortUrlOrShareText: String, includeAar: Boolean = true) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(busy = true, statusBannerZh = "正在展开短链接重定向...") }
+            val (cleanUrl, _) = c.schemeAndMusicEngine.extractUrlFromShareText(shortUrlOrShareText)
+            c.schemeAndMusicEngine.expandShortUrlOnline(cleanUrl).onSuccess { longUrl ->
+                _uiState.update { it.copy(busy = false) }
+                parseAndPrepareAppScheme(longUrl, includeAar)
+            }.onFailure { e ->
+                _uiState.update { it.copy(busy = false, statusBannerZh = "短链展开失败：${e.message}") }
+            }
+        }
+    }
+
+    fun updateSchemeRulesFromRemoteUrl(jsonUrl: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(busy = true, statusBannerZh = "正在拉取远程 Scheme 规则表...") }
+            c.schemeAndMusicEngine.fetchAndUpdateRulesFromRemoteUrl(jsonUrl, c.customSchemeRulesFile).onSuccess { count ->
+                _uiState.update { it.copy(busy = false, statusBannerZh = "已成功热更新并持久化 $count 条全平台跳转规则") }
+            }.onFailure { e ->
+                _uiState.update { it.copy(busy = false, statusBannerZh = "规则更新失败：${e.message}") }
+            }
+        }
+    }
+
+    fun upsertCustomSchemeRule(rule: SchemeRule) {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.schemeAndMusicEngine.upsertCustomRule(rule, c.customSchemeRulesFile)
+            _uiState.update { it.copy(statusBannerZh = "已保存自定义规则：${rule.platformName}") }
+        }
+    }
+
+    fun prepareXiaomiTapWrite(config: XiaomiTapConfig, saveToDevices: Boolean = true) {
+        val recs = XiaomiTapConnectEngine.buildXiaomiTapRecords(config)
+        if (saveToDevices) {
+            viewModelScope.launch(Dispatchers.IO) {
+                c.database.xiaomiDeviceDao().upsert(
+                    XiaomiDeviceEntity(
+                        deviceName = config.deviceName,
+                        deviceTypeName = config.deviceType.name,
+                        bluetoothMac = config.bluetoothMac,
+                        wifiMac = config.wifiMac.orEmpty(),
+                        formatModeName = config.formatMode.name,
+                        actionCode = config.actionCode
+                    )
+                )
+            }
+        }
+        prepareWriteRecords(recs)
+    }
+
+    fun prepareHuaweiOneHopWrite(bluetoothMac: String, wifiP2pMac: String? = null, deviceModelCode: String = "0001") {
+        val recs = ChinaLifestyleAndSmartHomeEngine.buildHuaweiOneHopRecords(bluetoothMac, wifiP2pMac, deviceModelCode)
+        prepareWriteRecords(recs)
+    }
+
+    fun prepareChinaLifestylePreset(preset: ChinaQuickPreset) {
+        val recs = ChinaLifestyleAndSmartHomeEngine.buildPresetRecords(preset)
+        prepareWriteRecords(recs)
+    }
+
+    fun prepareParkingMoveCard(config: ParkingMoveCardConfig) {
+        val (records, printableQrSvg) = ChinaLifestyleAndSmartHomeEngine.buildParkingMoveCard(config)
+        _uiState.update {
+            it.copy(
+                activeMode = ActiveTagMode.WRITE_SINGLE_NDEF,
+                pendingWriteRecords = records,
+                latestQrSvg = printableQrSvg,
+                statusBannerZh = "已生成临时停车挪车贴数据及双模二维码 SVG，请贴近 NFC 车贴写入"
+            )
+        }
+    }
+
+    fun prepareSmartHomeWebhookTag(
+        sceneNameZh: String,
+        webhookOrMijiaUrl: String,
+        silentBackgroundTriggerViaApp: Boolean = false,
+        workflowIdIfSilent: String = ""
+    ) {
+        val recs = ChinaLifestyleAndSmartHomeEngine.buildSmartHomeWebhookRecords(
+            sceneNameZh = sceneNameZh,
+            webhookOrMijiaUrl = webhookOrMijiaUrl,
+            silentBackgroundTriggerViaApp = silentBackgroundTriggerViaApp,
+            workflowIdIfSilent = workflowIdIfSilent
+        )
+        prepareWriteRecords(recs)
+    }
+
+    // ==================== 4. 跨硬件格式互导 (MCT / Binary / Flipper Zero .nfc / PM3 & Chameleon .json) ====================
+
+    fun exportDumpText(dump: MifareCardDump, format: String): String {
+        return when (format.lowercase()) {
+            "flipper", "nfc" -> CrossHardwareFormatCodec.exportMifareToFlipperNfc(dump)
+            "pm3", "chameleon", "json" -> CrossHardwareFormatCodec.exportMifareToPm3ChameleonJson(dump)
+            "eml" -> DumpAndKeyCodec.exportToEmlText(dump)
+            else -> DumpAndKeyCodec.exportToMctText(dump)
+        }
+    }
+
+    fun exportDumpBinary(dump: MifareCardDump): ByteArray = DumpAndKeyCodec.exportToBinaryMfd(dump)
+
+    fun importDumpFromTextAutoDetect(title: String, content: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val trimmed = content.trim()
+            val result = runCatching {
+                when {
+                    trimmed.startsWith("Filetype: Flipper NFC device") -> CrossHardwareFormatCodec.importMifareFromFlipperNfc(trimmed)
+                    trimmed.startsWith("{") -> CrossHardwareFormatCodec.importMifareFromPm3ChameleonJson(trimmed)
+                    trimmed.startsWith("+Sector:", ignoreCase = true) -> DumpAndKeyCodec.importFromMctText(trimmed)
+                    else -> DumpAndKeyCodec.importFromEmlText(trimmed)
+                }
+            }
+            result.onSuccess { dump ->
+                c.database.mifareDumpDao().upsert(
+                    MifareDumpEntity(
+                        title = title.ifBlank { "导入_${dump.uidHex}" },
+                        uidHex = dump.uidHex,
+                        cardSizeBytes = dump.cardSizeBytes,
+                        mctContent = DumpAndKeyCodec.exportToMctText(dump)
+                    )
+                )
+                _uiState.update { it.copy(latestDump = dump, statusBannerZh = "成功导入卡片镜像 (${dump.uidHex}，共 ${dump.sectors.size} 扇区)") }
+            }.onFailure { e ->
+                _uiState.update { it.copy(statusBannerZh = "导入卡片镜像失败：${e.message}") }
+            }
+        }
+    }
+
+    fun compareTwoDumps(left: MifareCardDump, right: MifareCardDump) {
+        val diffs = DumpAndKeyCodec.compareDumps(left, right)
+        _uiState.update {
+            it.copy(latestDiffItems = diffs, statusBannerZh = "对比完成：共发现 ${diffs.size} 个差异数据块")
+        }
+    }
+
+    // ==================== 5. 离线加密全量保险箱 (.nfcbak AES-256-GCM)、历史、模板、密钥与二维码 ====================
+
+    suspend fun exportEncryptedVaultBackup(password: String): Result<ByteArray> =
+        withContext(Dispatchers.IO) {
+            c.backupManager.createEncryptedBackup(password, c.schemeAndMusicEngine.getAllRules())
+        }
+
+    fun importEncryptedVaultBackup(encryptedBytes: ByteArray, password: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(busy = true, statusBannerZh = "正在解密并校验本地保险箱备份...") }
+            c.backupManager.restoreEncryptedBackup(encryptedBytes, password).onSuccess { snapshot ->
+                if (snapshot.customSchemeRules.isNotEmpty()) {
+                    val rulesJson = Json.encodeToString(snapshot.customSchemeRules)
+                    c.schemeAndMusicEngine.loadRulesFromJson(rulesJson)
+                    runCatching { c.customSchemeRulesFile.writeText(rulesJson) }
+                }
+                _uiState.update {
+                    it.copy(
+                        busy = false,
+                        statusBannerZh = "保险箱恢复成功：历史 ${snapshot.readHistory.size} 条、Dump ${snapshot.dumps.size} 份、密钥 ${snapshot.keys.size} 条、卡槽 ${snapshot.emulationSlots.size} 个"
+                    )
+                }
+            }.onFailure { e ->
+                _uiState.update { it.copy(busy = false, statusBannerZh = "备份恢复失败：${e.message}") }
+            }
+        }
+    }
+
+    suspend fun exportReadHistory(format: HistoryExportFormat): String =
+        withContext(Dispatchers.IO) { c.historyAndTemplateRepo.exportAllReadHistory(format) }
+
+    fun updateReadHistoryRemark(id: Long, remark: String) {
+        viewModelScope.launch(Dispatchers.IO) { c.historyAndTemplateRepo.updateReadRemark(id, remark) }
+    }
+
+    fun updateReadHistoryFullReport(id: Long, updatedReport: TagInspectionReport, remark: String) {
+        viewModelScope.launch(Dispatchers.IO) { c.historyAndTemplateRepo.updateFullReadReport(id, updatedReport, remark) }
+    }
+
+    fun importKeyDictionaryText(rawText: String, groupName: String = "用户导入") {
+        viewModelScope.launch(Dispatchers.IO) {
+            val keys = DumpAndKeyCodec.parseKeyDictionaryText(rawText)
+            c.database.keyDictionaryDao().insertAll(keys.map { KeyDictionaryEntity(keyHex = it, groupName = groupName) })
+            _uiState.update { it.copy(statusBannerZh = "已导入 ${keys.size} 条合法 6 字节密钥") }
+        }
+    }
+
+    fun saveWriteTemplate(name: String, categoryZh: String, records: List<NdefRecordModel>, pinned: Boolean = false) {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.historyAndTemplateRepo.saveTemplate(name, categoryZh, records, pinned)
+            _uiState.update { it.copy(statusBannerZh = "已保存写卡模板：$name") }
+        }
+    }
+
+    fun applyTemplateToWriteQueue(template: WriteTemplateEntity) {
+        val recs = c.historyAndTemplateRepo.decodeTemplateRecords(template)
+        prepareWriteRecords(recs)
+    }
+
+    fun bindCardAlias(uidHex: String, aliasName: String, categoryTag: String = "门禁/日常") {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.database.cardAliasDao().upsert(CardAliasEntity(uidHex = uidHex.uppercase(), aliasName = aliasName, categoryTag = categoryTag))
+        }
+    }
+
+    fun generateQrAndBarcodePreview(content: String) {
+        val qr = runCatching { QrBarcodeGenerator.generateQrSvg(content) }.getOrNull()
+        val code128 = runCatching { QrBarcodeGenerator.generateCode128Svg(content) }.getOrNull()
+        _uiState.update { it.copy(latestQrSvg = qr, latestBarcodeSvg = code128) }
+    }
+
+    fun sendRawApdu(tag: TagHandle, channel: RawIoChannel, hexCmd: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.rawIoEngine.transceiveHex(tag, channel, hexCmd)
+        }
+    }
+
+    fun runApduScriptInSingleSession(tag: TagHandle, scriptLines: List<String>) {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.rawIoEngine.executeApduScriptInSingleSession(tag, scriptLines).onSuccess { entries ->
+                _uiState.update { it.copy(statusBannerZh = "APDU 连续脚本执行完毕，共交互 ${entries.size} 步") }
+            }.onFailure { e ->
+                _uiState.update { it.copy(statusBannerZh = "APDU 脚本中断：${e.message}") }
+            }
+        }
+    }
+
+    /** 门禁卡面喷码 <-> 4 字节物理 UID 双向换算与反推 */
+    fun reverseAccessCardSurfaceNumber(printedInput: String): List<CandidateUidMatch> =
+        AccessCardNumberCodec.reverseSurfaceNumberToCandidateUids(printedInput)
+
+    fun inspectUidAllFormats(uidHex: String): UidFormatBreakdown? =
+        runCatching { AccessCardNumberCodec.inspectUidAllFormats(uidHex.hexToByteArray()) }.getOrNull()
+
+    /** NTAG 424 DNA 金融级动态防伪 SUN 参数离线校验 */
+    fun verifyNtag424SunParameters(
+        piccData32Hex: String,
+        cmac16Hex: String,
+        metaReadKey32Hex: String,
+        fileReadKey32Hex: String = metaReadKey32Hex,
+        macInputAscii: String = ""
+    ) {
+        Ntag424SdmAndUltralightCCrypto.verifyNtag424SunParameters(
+            encryptedPiccData32Hex = piccData32Hex,
+            providedCmac16Hex = cmac16Hex,
+            sdmMetaReadKeyHex = metaReadKey32Hex,
+            sdmFileReadKeyHex = fileReadKey32Hex,
+            macInputAsciiBytes = macInputAscii.toByteArray(Charsets.US_ASCII)
+        ).onSuccess { res ->
+            _uiState.update { it.copy(latestNtag424VerifyResult = res, statusBannerZh = res.summaryZh) }
+        }.onFailure { e ->
+            _uiState.update { it.copy(statusBannerZh = "NTAG424 校验失败：${e.message}") }
+        }
+    }
+
+    /** AES-256-GCM 私密加密胶囊 NDEF 构造与解密 */
+    fun prepareEncryptedSecretCapsuleWrite(secretPlainText: String, password: String, publicHintZh: String = "加密私密胶囊") {
+        runCatching {
+            EncryptedNdefNoteCodec.buildEncryptedSecretRecord(secretPlainText, password, publicHintZh)
+        }.onSuccess { rec ->
+            prepareWriteRecords(listOf(rec), alsoGenerateQrBackup = false)
+        }.onFailure { e ->
+            _uiState.update { it.copy(statusBannerZh = "构建私密胶囊失败：${e.message}") }
+        }
+    }
+
+    fun decryptSecretCapsuleRecord(record: NdefRecordModel.ExternalType, password: String): Result<Pair<String, String>> =
+        EncryptedNdefNoteCodec.decryptSecretRecord(record, password)
+
+    /** NTAG213/215/216 原始 .bin 镜像检测与安全防砖烧录准备 */
+    fun prepareNtagRawBinWrite(binBytes: ByteArray, writeCcPage3: Boolean = false, applyLockBytesLast: Boolean = false) {
+        NtagRawBinEngine.inspectRawBin(binBytes).onSuccess { info ->
+            _uiState.update {
+                it.copy(
+                    activeMode = ActiveTagMode.NTAG_WRITE_RAW_BIN,
+                    latestNtagBinInspection = info,
+                    pendingNtagRawBinBytes = binBytes,
+                    pendingNtagBinWriteCc = writeCcPage3,
+                    pendingNtagBinApplyLock = applyLockBytesLast,
+                    statusBannerZh = "已载入 ${info.summaryZh}，请贴近空白 NTAG 标签烧录"
+                )
+            }
+        }.onFailure { e ->
+            _uiState.update { it.copy(statusBannerZh = "解析 .bin 镜像失败：${e.message}") }
+        }
+    }
+
+    /** 免 Root 手机碰手机 HCE 隔空分享名片/Wi-Fi/链接，以及虚拟空白靶卡接收模式开关 */
+    fun shareRecordsViaPhoneHce(records: List<NdefRecordModel>) {
+        CardEmulationHceService.allowExternalWrite = false
+        CardEmulationHceService.emulatedNdefPayload = NdefCodec.encodeModelsToNdefBytes(records)
+        _uiState.update { it.copy(statusBannerZh = "HCE 隔空分享已就绪：请用另一台 iPhone 或安卓手机轻触本机背面读取") }
+    }
+
+    fun setHceVirtualWritableTagMode(enabled: Boolean) {
+        CardEmulationHceService.allowExternalWrite = enabled
+        _uiState.update {
+            it.copy(
+                statusBannerZh = if (enabled) "虚拟空白靶卡模式已开启：本机现可接收外部设备发来的 NDEF 写入指令"
+                else "已关闭虚拟靶卡外部写入权限，恢复只读分享模式"
+            )
+        }
+    }
+
+    // ==================== 6. 条件自动化工作流与 Root 多卡槽钱包 / 控制中心联动 ====================
+
+    fun saveTaskWorkflow(workflowId: String, title: String, steps: List<WorkflowStep>, enabled: Boolean = true) {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.database.taskWorkflowDao().upsert(
+                TaskWorkflowEntity(
+                    workflowId = workflowId,
+                    title = title,
+                    stepsJson = Json.encodeToString(steps),
+                    enabled = enabled
+                )
+            )
+            _uiState.update { it.copy(statusBannerZh = "自动化任务「$title」已保存，可写入触发 URI: nfctoolbox://task/$workflowId") }
+        }
+    }
+
+    fun executeSavedWorkflowIfTriggered(context: Context, workflowId: String) {
+        viewModelScope.launch {
+            val wf = c.database.taskWorkflowDao().getById(workflowId) ?: return@launch
+            if (!wf.enabled) return@launch
+            val steps = runCatching { Json.decodeFromString<List<WorkflowStep>>(wf.stepsJson) }.getOrDefault(emptyList())
+            val logs = c.taskOrchestrator.executeWorkflow(context, steps)
+            _uiState.update { it.copy(statusBannerZh = "任务「${wf.title}」执行完毕：${logs.lastOrNull().orEmpty()}") }
+        }
+    }
+
+    fun saveEmulationCardSlot(
+        slotName: String,
+        uidHex: String,
+        sakByte: Int = 0x08,
+        ndefRecordsForHce: List<NdefRecordModel> = emptyList()
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val hceHex = if (ndefRecordsForHce.isNotEmpty()) {
+                NdefCodec.encodeModelsToNdefBytes(ndefRecordsForHce).toHexString()
+            } else ""
+            c.database.emulationCardSlotDao().upsert(
+                EmulationCardSlotEntity(
+                    slotName = slotName,
+                    uidHex = uidHex.replace(":", "").trim().uppercase(),
+                    sakByte = sakByte,
+                    hceNdefHex = hceHex
+                )
+            )
+            _uiState.update { it.copy(statusBannerZh = "已保存模拟卡槽：$slotName ($uidHex)") }
+        }
+    }
+
+    fun activateEmulationCardSlot(context: Context, slot: EmulationCardSlotEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.database.emulationCardSlotDao().markOnlyActive(slot.id)
+            if (slot.hceNdefHex.isNotBlank()) {
+                runCatching { CardEmulationHceService.emulatedNdefPayload = slot.hceNdefHex.hexToByteArray() }
+            }
+            // 优先使用 Android 15+ 免 Root 毫秒级模拟，自动回退 Root libnfc
+            val noRootRes = c.noRootUidEmulator.activateNoRootUid(slot.uidHex, slot.sakByte.toByte())
+            val msg = if (noRootRes.isSuccess) {
+                val tier = noRootRes.getOrThrow()
+                _uiState.update { it.copy(activeEmulationTier = tier) }
+                "已激活免 Root 模拟卡槽「${slot.slotName}」(${tier.labelZh})"
+            } else {
+                val rootRes = c.rootManager.applyRootUidEmulation(slot.uidHex, slot.sakByte)
+                if (rootRes.isSuccess) _uiState.update { it.copy(activeEmulationTier = EmulationActiveTier.ROOT_LIBNFC_CONF) }
+                rootRes.getOrElse { e -> "已切换 HCE 卡槽 ${slot.slotName}（${e.message}）" }
+            }
+            NfcQuickAppWidget.requestUpdateAll(context, "当前模拟：${slot.slotName} (${slot.uidHex})")
+            _uiState.update { it.copy(statusBannerZh = msg) }
+        }
+    }
+
+    fun deleteEmulationCardSlot(id: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.database.emulationCardSlotDao().deleteById(id)
+        }
+    }
+
+    // ==================== 7. 八大进阶增强入口：读后实时模拟、本机自刷、支付宝小蓝环、温控节流、多扇区与卡品分类 ====================
+
+    /** 【功能 1】读取完卡片后一键「立即实时模拟」：自动联动 Android 15+ 免Root OEM/NCI -> Root -> 标准 HCE！ */
+    fun instantEmulateLatestReadCard(alsoSaveToSlot: Boolean = true) {
+        val report = _uiState.value.latestReport
+        if (report == null) {
+            _uiState.update { it.copy(statusBannerZh = "请先贴卡读取一张卡片，随后即可一键实时模拟") }
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(busy = true, statusBannerZh = "正在启动实时模拟 (${report.uidColonHex})...") }
+            val res = c.rootManager.instantEmulateInspectedCard(report, c.noRootUidEmulator)
+            res.onSuccess { (tier, message) ->
+                if (alsoSaveToSlot) {
+                    val cat = CardProductClassifier.classifyInspectedReport(report)
+                    val hceHex = if (report.ndefRecords.isNotEmpty()) {
+                        NdefCodec.encodeModelsToNdefBytes(report.ndefRecords).toHexString()
+                    } else ""
+                    c.database.emulationCardSlotDao().upsert(
+                        EmulationCardSlotEntity(
+                            slotName = report.cardAlias ?: "${report.cardModelDetailZh.take(10)}_${report.uidHex.takeLast(4)}",
+                            uidHex = report.uidHex,
+                            categoryCode = cat,
+                            sakByte = report.sakHex?.toIntOrNull(16) ?: 0x08,
+                            hceNdefHex = hceHex,
+                            isActive = true
+                        )
+                    )
+                }
+                _uiState.update { it.copy(busy = false, activeEmulationTier = tier, statusBannerZh = message) }
+            }.onFailure { e ->
+                _uiState.update { it.copy(busy = false, statusBannerZh = "实时模拟提示：${e.message}") }
+            }
+        }
+    }
+
+    /** 停止全部底层卡片模拟并无损还原原机 NFC 快照参数（保障银联云闪付 / Google Wallet 正常使用） */
+    fun stopAllEmulationAndRestoreDefault() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val noRootMsg = c.noRootUidEmulator.deactivateAndRestoreNoRootUid().getOrNull()
+            val rootMsg = if (_uiState.value.activeEmulationTier == EmulationActiveTier.ROOT_LIBNFC_CONF) {
+                c.rootManager.restoreOriginalNfcConfig().getOrNull()
+            } else null
+            _uiState.update {
+                it.copy(
+                    activeEmulationTier = EmulationActiveTier.NONE,
+                    statusBannerZh = rootMsg ?: noRootMsg ?: "已停用卡片模拟并恢复系统默认 NFC 状态"
+                )
+            }
+        }
+    }
+
+    /** 一键尝试通过已运行的 Shizuku 授予免 Root 卡片模拟所需的 WRITE_SECURE_SETTINGS 权限 */
+    fun tryGrantNoRootShizukuPermission() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = c.noRootUidEmulator.tryAutoGrantWriteSecureSettings()
+            _uiState.update { it.copy(statusBannerZh = res.getOrElse { e -> e.message ?: "授权失败" }) }
+        }
+    }
+
+    fun getAdbWriteSecureSettingsCommand(): String = c.noRootUidEmulator.getManualAdbGrantCommand()
+
+    /** 【功能 2】本机免卡「自刷卡测试器」：无需第二台手机或实体白卡，直接在本机预检并真实触发测试（如启动王者荣耀/音乐/小蓝环）！ */
+    fun diagnoseSelfTapOnThisPhone(context: Context, recordsOverride: List<NdefRecordModel>? = null) {
+        val targetRecords = recordsOverride
+            ?: _uiState.value.pendingWriteRecords.ifEmpty { _uiState.value.latestReport?.ndefRecords.orEmpty() }
+        val diag = SelfTapLoopbackEngine.diagnoseOnThisPhone(context, targetRecords)
+        _uiState.update { it.copy(latestSelfTapDiagnosis = diag, statusBannerZh = diag.detailExplanationZh) }
+    }
+
+    fun executeSelfTapOnThisPhone(context: Context, recordsOverride: List<NdefRecordModel>? = null) {
+        val targetRecords = recordsOverride
+            ?: _uiState.value.pendingWriteRecords.ifEmpty { _uiState.value.latestReport?.ndefRecords.orEmpty() }
+        viewModelScope.launch {
+            val res = SelfTapLoopbackEngine.executeSelfTapNow(
+                context = context,
+                records = targetRecords,
+                taskOrchestrator = c.taskOrchestrator,
+                onWorkflowTriggered = { wfId -> executeSavedWorkflowIfTriggered(context, wfId) }
+            )
+            _uiState.update { it.copy(statusBannerZh = res.getOrElse { e -> "本机自刷未触发：${e.message}" }) }
+        }
+    }
+
+    /** 【功能 3 & 5】本机负压/温控采样、并发线程与射频冷却间隔调节、无内置词库的多线程外部密钥导入、多扇区按需选择 */
+    fun refreshDeviceLoadSnapshot() {
+        val snap = c.loadGovernor.sampleDeviceLoad(c.app)
+        _uiState.update { it.copy(latestDeviceLoadSnapshot = snap, statusBannerZh = snap.loadAdviceZh) }
+    }
+
+    fun updateKeyScanConcurrencyAndCooldown(workerThreads: Int, rfCooldownMs: Long, autoThrottle: Boolean = true) {
+        c.loadGovernor.updateTuningConfig(workerThreads, rfCooldownMs, autoThrottle)
+        _uiState.update {
+            it.copy(statusBannerZh = "已更新密钥扫描调度：并发线程=${c.loadGovernor.tuningConfig.value.workerThreads}，射频冷却间隔=${rfCooldownMs}ms")
+        }
+    }
+
+    fun importExternalKeyDictionaryParallel(rawText: String, groupName: String = "用户外部导入") {
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(busy = true, statusBannerZh = "正在按本机负压策略多线程解析与去重外部密钥...") }
+            val uniqueKeys = c.loadGovernor.parseUserKeyStreamParallel(rawText, c.app)
+            c.database.keyDictionaryDao().insertAll(uniqueKeys.map { KeyDictionaryEntity(keyHex = it, groupName = groupName) })
+            _uiState.update {
+                it.copy(busy = false, statusBannerZh = "外部密钥导入完成：共去重入库 ${uniqueKeys.size} 条合法 6 字节密钥（本软件绝不内置破解词库）")
+            }
+        }
+    }
+
+    /** 设置按需读取或按需写入的 M1 指定扇区集合（传 null 代表操作全部扇区） */
+    fun configureSelectedMifareSectors(sectors: Set<Int>?) {
+        _uiState.update {
+            it.copy(
+                selectedMifareSectors = sectors?.takeIf { s -> s.isNotEmpty() },
+                statusBannerZh = if (sectors.isNullOrEmpty()) "已切换为：读写全部扇区"
+                else "已指定按需操作多扇区：${sectors.sorted().joinToString(",")}"
+            )
+        }
+    }
+
+    /** 【功能 7】卡品分类筛选、自定义分类创建与卡片分类改派 */
+    fun selectCategoryFilter(categoryCode: String) {
+        _uiState.update { it.copy(selectedCategoryFilter = categoryCode) }
+    }
+
+    fun createOrUpdateCustomCategory(code: String, displayNameZh: String, iconKey: String = "label") {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.historyAndTemplateRepo.addOrUpdateCustomCategory(code, displayNameZh, iconKey)
+            _uiState.update { it.copy(statusBannerZh = "已保存卡品分类：$displayNameZh") }
+        }
+    }
+
+    fun deleteCustomCategory(code: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.historyAndTemplateRepo.deleteCustomCategory(code)
+        }
+    }
+
+    fun assignReadHistoryCategory(historyId: Long, categoryCode: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.historyAndTemplateRepo.updateReadCategory(historyId, categoryCode)
+        }
+    }
+
+    /**
+     * 【功能 8】支付宝「碰一碰 / 小蓝环收款贴」精准解析 · 蓝环参数自定义 / NFC实卡读取补充 · 严格两步写入
+     * 1. 提取 https://qr.alipay.com/fkx14683e6wzxxymurum0eb?t=... 中的 fkx14683e6wzxxymurum0eb
+     * 2. 拼接至默认模板（无蓝环）或商家自定义/NFC读取的蓝环模板（支持 noT% 等商家参数）
+     * 3. 严格锁定两步顺序写入：① https://render.alipay.com/p/s/ulink/sn?... -> ② com.eg.android.AlipayGphone（绝不可反！）
+     */
+    fun buildAlipayRingFromInput(
+        rawQrUrlOrCode: String,
+        mode: AlipayRingEncodingMode = AlipayRingEncodingMode.OFFICIAL_BLUE_RING_ULINK_AND_AAR,
+        lockPolicy: AlipayTagLockPolicy = AlipayTagLockPolicy.LEAVE_UNLOCKED,
+        password4Hex: String = "",
+        templateOverride: AlipayBlueRingTemplateConfig? = null
+    ) {
+        val effectiveTemplate = templateOverride ?: _uiState.value.alipayBlueRingTemplate
+        AlipayTouchAndRingEngine.buildAlipayRingFromInput(
+            rawQrUrlOrCode = rawQrUrlOrCode,
+            mode = mode,
+            templateConfig = effectiveTemplate
+        ).onSuccess { res ->
+            _uiState.update {
+                it.copy(
+                    activeMode = ActiveTagMode.WRITE_ALIPAY_TOUCH_TAG,
+                    alipayBlueRingTemplate = effectiveTemplate,
+                    latestAlipayRingBuild = res,
+                    pendingWriteRecords = res.records,
+                    pendingAlipayLockPolicy = lockPolicy,
+                    pendingAlipayPassword4Hex = password4Hex,
+                    alipayRingHistory = prependAlipayHistory(it.alipayRingHistory, res),
+                    statusBannerZh = "已提取参数 [${res.extractedCodeToken}] 并生成严格双步骤待写数据 (${res.totalType2Bytes} 字节)"
+                )
+            }
+        }.onFailure { e ->
+            _uiState.update { it.copy(statusBannerZh = "解析或拼接支付宝收款码失败：${e.message}") }
+        }
+    }
+
+    fun decodeAlipayQrBitmapAndPrepareRing(
+        qrBitmap: Bitmap,
+        mode: AlipayRingEncodingMode = AlipayRingEncodingMode.OFFICIAL_BLUE_RING_ULINK_AND_AAR,
+        lockPolicy: AlipayTagLockPolicy = AlipayTagLockPolicy.LEAVE_UNLOCKED,
+        password4Hex: String = "",
+        templateOverride: AlipayBlueRingTemplateConfig? = null
+    ) {
+        viewModelScope.launch(Dispatchers.Default) {
+            AlipayTouchAndRingEngine.decodeQrFromBitmap(qrBitmap).onSuccess { decodedUrl ->
+                buildAlipayRingFromInput(decodedUrl, mode, lockPolicy, password4Hex, templateOverride)
+            }.onFailure { e ->
+                _uiState.update { it.copy(statusBannerZh = "未能从图片识别出收款码二维码：${e.message}") }
+            }
+        }
+    }
+
+    /** 商家手动自定义蓝环基底模板或粘贴蓝环商家参数（如 noT% 之后的参数）；若当前已提取了收款码则实时自动重拼链接 */
+    fun updateAlipayBlueRingTemplate(
+        prefixTemplateUrl: String = AlipayTouchAndRingEngine.DEFAULT_BLUE_RING_URL_PREFIX,
+        blueRingMerchantParam: String = "",
+        customFullUrlOverride: String = ""
+    ) {
+        val newTpl = AlipayBlueRingTemplateConfig(
+            prefixTemplateUrl = prefixTemplateUrl.ifBlank { AlipayTouchAndRingEngine.DEFAULT_BLUE_RING_URL_PREFIX },
+            blueRingMerchantParam = blueRingMerchantParam.trim(),
+            existingCodeTokenFromNfc = _uiState.value.alipayBlueRingTemplate.existingCodeTokenFromNfc,
+            customFullUrlOverride = customFullUrlOverride.trim(),
+            sourceDescriptionZh = if (blueRingMerchantParam.isNotBlank() || customFullUrlOverride.isNotBlank() ||
+                prefixTemplateUrl.trim() != AlipayTouchAndRingEngine.DEFAULT_BLUE_RING_URL_PREFIX
+            ) "商家自定义蓝环配置" else "默认模板（无实体蓝环通用）"
+        )
+        val existingRawInput = _uiState.value.latestAlipayRingBuild?.rawQrInput.orEmpty()
+        if (existingRawInput.isNotBlank() || newTpl.customFullUrlOverride.isNotBlank()) {
+            buildAlipayRingFromInput(
+                rawQrUrlOrCode = existingRawInput,
+                lockPolicy = _uiState.value.pendingAlipayLockPolicy,
+                password4Hex = _uiState.value.pendingAlipayPassword4Hex,
+                templateOverride = newTpl
+            )
+        } else {
+            _uiState.update {
+                it.copy(
+                    alipayBlueRingTemplate = newTpl,
+                    statusBannerZh = "已更新蓝环模板配置（${newTpl.sourceDescriptionZh}）"
+                )
+            }
+        }
+    }
+
+    /** 一键恢复默认无蓝环标准模板 */
+    fun resetAlipayBlueRingTemplateToDefault() {
+        updateAlipayBlueRingTemplate(
+            prefixTemplateUrl = AlipayTouchAndRingEngine.DEFAULT_BLUE_RING_URL_PREFIX,
+            blueRingMerchantParam = "",
+            customFullUrlOverride = ""
+        )
+    }
+
+    /** 开启「NFC 直接贴实体蓝环读取提取商家参数并补充」模式 */
+    fun startReadPhysicalBlueRingMode() {
+        _uiState.update {
+            it.copy(
+                activeMode = ActiveTagMode.READ_ALIPAY_BLUE_RING_TEMPLATE,
+                statusBannerZh = "请将已有的支付宝实体小蓝环或旧收款贴靠近手机 NFC / 外接读卡器以读取提取补充"
+            )
+        }
+    }
+
+    /** 若用户刚在普通读卡模式下读过一张蓝环，无需重刷卡，直接一键提取其商家模板/参数并融合补充 */
+    fun applyLatestReadCardAsAlipayBlueRingTemplate(optionalNewQrInput: String = "") {
+        val records = _uiState.value.latestReport?.ndefRecords.orEmpty()
+        AlipayTouchAndRingEngine.extractTemplateFromPhysicalBlueRing(records).onSuccess { tpl ->
+            val qrInput = optionalNewQrInput.ifBlank { _uiState.value.latestAlipayRingBuild?.rawQrInput.orEmpty() }
+            buildAlipayRingFromInput(
+                rawQrUrlOrCode = qrInput,
+                lockPolicy = _uiState.value.pendingAlipayLockPolicy,
+                password4Hex = _uiState.value.pendingAlipayPassword4Hex,
+                templateOverride = tpl
+            )
+        }.onFailure { e ->
+            _uiState.update { it.copy(statusBannerZh = e.message ?: "当前已读卡片不包含可提取的蓝环数据") }
+        }
+    }
+
+    fun clearAlipayRingHistory() {
+        _uiState.update { it.copy(alipayRingHistory = emptyList(), statusBannerZh = "已清空碰一碰收款码拼接历史记录") }
+    }
+
+    private fun prependAlipayHistory(
+        current: List<AlipayRingHistoryItem>,
+        res: AlipayRingBuildResult
+    ): List<AlipayRingHistoryItem> {
+        val key = "${res.extractedCodeToken}|${res.usedBlueRingMerchantParam}"
+        val filtered = current.filterNot { "${it.extractedCodeToken}|${it.blueRingMerchantParam}" == key }
+        val item = AlipayRingHistoryItem(
+            rawQrInput = res.rawQrInput,
+            extractedCodeToken = res.extractedCodeToken,
+            blueRingMerchantParam = res.usedBlueRingMerchantParam,
+            generatedFullUrl = res.generatedOuterUrlOrScheme,
+            alipayPackageAar = res.targetAppPackage
+        )
+        return (listOf(item) + filtered).take(50)
+    }
+
+    fun startRootUidEmulation(uidHex: String, sakByte: Int = 0x08, ndefForHce: List<NdefRecordModel>? = null) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (!ndefForHce.isNullOrEmpty()) {
+                CardEmulationHceService.emulatedNdefPayload = NdefCodec.encodeModelsToNdefBytes(ndefForHce)
+            }
+            val res = c.rootManager.applyRootUidEmulation(uidHex, sakByte)
+            _uiState.update { it.copy(statusBannerZh = res.getOrElse { e -> e.message ?: "Root 模拟失败" }) }
+        }
+    }
+
+    fun restoreRootDefaultNfc() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = c.rootManager.restoreOriginalNfcConfig()
+            _uiState.update { it.copy(statusBannerZh = res.getOrElse { e -> e.message ?: "恢复失败" }) }
+        }
+    }
+
+    fun restartSystemNfcService(hardKillDaemon: Boolean = false) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = c.rootManager.restartNfcSystemService(hardKillDaemon)
+            _uiState.update {
+                it.copy(statusBannerZh = res.fold({ "已通过 Root 重启系统 NFC 服务" }, { e -> "重启失败：${e.message}" }))
+            }
+        }
+    }
+
+    fun refreshNciLogs() {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.rootManager.captureNciDebugSnapshot()
+        }
+    }
+
+    // ==================== 8. 十大外接专业设备中心 (532 / 532Pro / 熊猫全系 / 654 / 122 / 变色龙 / Chameleon Ultra) ====================
+
+    /** 一键全自动探测并握手对接外设（插上 OTG 自动触发，或点击按钮自动完成 USB -> 已配对蓝牙 -> 附近 BLE 扫描 + 协议帧握手） */
+    fun autoDetectAndConnectExternalReader(scanBleIfNoneAttached: Boolean = true) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(busy = true, statusBannerZh = "正在自动检测并握手识别外接读卡器/变色龙...") }
+            c.externalReaderHub.autoDetectAndConnectFirstAvailable(scanBleIfNoneAttached).onSuccess { st ->
+                val probe = c.externalReaderHub.latestAutoProbeReport.value
+                _uiState.update {
+                    it.copy(
+                        busy = false,
+                        statusBannerZh = "已自动识别并连接：${st.deviceName} (${st.firmwareVersion})" +
+                            (probe?.let { p -> " · ${p.handshakeEvidenceZh}" }.orEmpty())
+                    )
+                }
+            }.onFailure { e ->
+                _uiState.update { it.copy(busy = false, statusBannerZh = "自动对接提示：${e.message}") }
+            }
+        }
+    }
+
+    /** 刷新当前插入手机 Type-C OTG 的 USB 读卡器与已配对的熊猫/变色龙蓝牙外设 */
+    fun refreshUsbAndPairedExternalReaders() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val list = c.externalReaderHub.refreshAttachedUsbAndBondedBluetoothDevices()
+            _uiState.update {
+                it.copy(statusBannerZh = if (list.isEmpty()) "未检测到已插入的 OTG 读卡器或已配对蓝牙外设，可点击蓝牙扫描搜索附近熊猫/变色龙" else "已发现 ${list.size} 台可用外接设备")
+            }
+        }
+    }
+
+    /** 主动扫描附近低功耗蓝牙 BLE 外设（熊猫🐼3代Pro / 熊猫🐼3代Ultra / 熊猫🐼2代 / 熊猫🐼青春版 / Chameleon Ultra） */
+    fun scanBleExternalReaders(durationMs: Long = 4000L) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(busy = true, statusBannerZh = "正在无线扫描附近的熊猫/变色龙 BLE 读卡器...") }
+            c.externalReaderHub.scanNearbyBleReaders(durationMs).onSuccess { list ->
+                _uiState.update { it.copy(busy = false, statusBannerZh = "BLE 扫描完成：共发现 ${list.size} 台外接读写/变色龙设备") }
+            }.onFailure { e ->
+                _uiState.update { it.copy(busy = false, statusBannerZh = "蓝牙扫描提示：${e.message}") }
+            }
+        }
+    }
+
+    /** 连接指定的外接读卡器或变色龙设备（支持手动覆写型号，如将通用 CH340 串口指定为 532 / 654 / 熊猫青春版） */
+    fun connectExternalReader(target: DiscoveredExternalDevice, overrideModel: ExternalReaderModel? = null) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(busy = true, statusBannerZh = "正在握手连接 ${overrideModel?.displayNameZh ?: target.guessedModel.displayNameZh}...") }
+            c.externalReaderHub.connectDiscoveredDevice(target, overrideModel).onSuccess { st ->
+                _uiState.update {
+                    it.copy(
+                        busy = false,
+                        statusBannerZh = "外设已连接：${st.deviceName} (${st.firmwareVersion})" +
+                            (st.batteryPercent?.let { p -> " · 电量 $p%" }.orEmpty())
+                    )
+                }
+            }.onFailure { e ->
+                _uiState.update { it.copy(busy = false, statusBannerZh = "连接外设失败：${e.message}") }
+            }
+        }
+    }
+
+    fun disconnectExternalReader() {
+        c.externalReaderHub.disconnectCurrent()
+        _uiState.update { it.copy(statusBannerZh = "已安全断开外接读卡器连接，恢复使用手机内置 NFC") }
+    }
+
+    /** 使用已连接的外接读卡器执行高频寻卡并自动触发当前选中的任何读写/克隆/小蓝环/M1转储模式！ */
+    fun triggerExternalReaderHfAction() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(busy = true, statusBannerZh = "正在通过外接读卡器感应 13.56MHz 高频卡片...") }
+            c.externalReaderHub.pollHfCardOnceAndDispatch().onFailure { e ->
+                _uiState.update { it.copy(busy = false, statusBannerZh = e.message ?: "外接设备未读到卡片") }
+            }
+        }
+    }
+
+    /** 外接设备专属绝技 1：读取 125kHz ~ 500kHz 低频/偏频门禁 ID 卡 (EM4100 / HID Prox / Viking / 偏频卡) */
+    fun scanExternalLfIdCard(format: LfIdCardFormat = LfIdCardFormat.EM410X_125KHZ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val drv = c.externalReaderHub.activeDriver
+            if (drv == null) {
+                _uiState.update { it.copy(statusBannerZh = "请先连接支持低频 ID 的外设（熊猫全系 / 654 / Chameleon Ultra）") }
+                return@launch
+            }
+            _uiState.update { it.copy(busy = true, statusBannerZh = "正在通过 ${drv.model.displayNameZh} 扫描 ${format.labelZh}...") }
+            val res = runCatching { drv.scanLfIdCard(format) }.getOrNull()
+            if (res != null) {
+                val lfEv = CardProductClassifier.classifyLfIdCardDetailed(res)
+                c.historyAndTemplateRepo.recordLfIdRead(res, drv.model.displayNameZh)
+                _uiState.update {
+                    it.copy(
+                        busy = false,
+                        latestLfIdScanResult = res,
+                        latestClassificationEvidence = lfEv,
+                        statusBannerZh = "低频 ID 读取成功 [${lfEv.categoryNameZh}]：${res.summaryZh}"
+                    )
+                }
+            } else {
+                _uiState.update { it.copy(busy = false, statusBannerZh = "未在外接设备低频线圈上感应到 ID 卡") }
+            }
+        }
+    }
+
+    /** 外接设备专属绝技 2：将 5 字节 (10位Hex) ID 卡号烧录写入 T5577 空白复制卡 */
+    fun writeExternalLfIdToT5577(id10Hex: String, password8Hex: String? = null) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val drv = c.externalReaderHub.activeDriver
+            if (drv == null) {
+                _uiState.update { it.copy(statusBannerZh = "请先连接支持 T5577 写卡的外接设备") }
+                return@launch
+            }
+            val cleanHex = id10Hex.replace(Regex("[:\\s\\-]"), "").uppercase()
+            val idBytes = runCatching { cleanHex.hexToByteArray() }.getOrElse { ByteArray(0) }
+            val pwdBytes = password8Hex?.takeIf { it.length == 8 }?.let { runCatching { it.hexToByteArray() }.getOrNull() }
+            val res = drv.writeLfIdToT5577(idBytes, pwdBytes)
+            _uiState.update { it.copy(statusBannerZh = res.getOrElse { e -> "T5577 写卡失败：${e.message}" }) }
+        }
+    }
+
+    /** 外接设备专属绝技 3：一键将加密 M1 多扇区完整镜像烧录至「变色龙 / Chameleon Ultra / 熊猫3代Pro / 熊猫3代Ultra」硬件卡槽实现 100% 全扇区加密模拟！ */
+    fun uploadDumpToExternalHardwareSlot(
+        slotIndex1Based: Int,
+        dump: MifareCardDump? = _uiState.value.latestDump,
+        nickname: String = "",
+        enableDetectionLog: Boolean = true
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val drv = c.externalReaderHub.activeDriver
+            if (drv == null) {
+                _uiState.update { it.copy(statusBannerZh = "请先连接变色龙 / Chameleon Ultra / 熊猫3代Pro / 熊猫3代Ultra") }
+                return@launch
+            }
+            if (dump == null) {
+                _uiState.update { it.copy(statusBannerZh = "请先读取或选择一份 Mifare 扇区 Dump 镜像") }
+                return@launch
+            }
+            _uiState.update { it.copy(busy = true, statusBannerZh = "正在向 ${drv.model.displayNameZh} 卡槽 #$slotIndex1Based 写入全扇区加密模拟数据...") }
+            val res = drv.uploadMifareDumpToSlot(slotIndex1Based, dump, nickname, enableDetectionLog)
+            c.externalReaderHub.refreshHardwareSlots()
+            _uiState.update { it.copy(busy = false, statusBannerZh = res.getOrElse { e -> "上传硬件卡槽失败：${e.message}" }) }
+        }
+    }
+
+    /** 将低频 ID 卡号存入变色龙 / 熊猫3代Pro / 熊猫3代Ultra 低频模拟卡槽 */
+    fun uploadLfIdToExternalHardwareSlot(slotIndex1Based: Int, id10Hex: String, nickname: String = "") {
+        viewModelScope.launch(Dispatchers.IO) {
+            val drv = c.externalReaderHub.activeDriver ?: return@launch
+            val idBytes = runCatching { id10Hex.replace(":", "").trim().hexToByteArray() }.getOrElse { ByteArray(0) }
+            val res = drv.uploadLfIdToSlot(slotIndex1Based, idBytes, nickname)
+            c.externalReaderHub.refreshHardwareSlots()
+            _uiState.update { it.copy(statusBannerZh = res.getOrElse { e -> "上传低频模拟卡槽失败：${e.message}" }) }
+        }
+    }
+
+    fun switchExternalHardwareActiveSlot(slotIndex1Based: Int) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val drv = c.externalReaderHub.activeDriver ?: return@launch
+            drv.switchActiveSlot(slotIndex1Based).onSuccess {
+                c.externalReaderHub.refreshHardwareSlots()
+                _uiState.update { it.copy(statusBannerZh = "已切换 ${drv.model.displayNameZh} 当前激活模拟卡槽至 #$slotIndex1Based") }
+            }.onFailure { e ->
+                _uiState.update { it.copy(statusBannerZh = "切换硬件卡槽失败：${e.message}") }
+            }
+        }
+    }
+
+    /** 熊猫3代Pro / 熊猫3代Ultra / Chameleon Ultra 专属：开启或关闭 Amiibo 无限刷自动随机换 UID 模式 */
+    fun setExternalAmiiboAutoRotate(slotIndex1Based: Int, enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val drv = c.externalReaderHub.activeDriver ?: return@launch
+            val res = drv.setAmiiboAutoRotateUid(slotIndex1Based, enabled)
+            _uiState.update { it.copy(statusBannerZh = res.getOrElse { e -> e.message ?: "设置失败" }) }
+        }
+    }
+
+    /** 拉取变色龙 / 熊猫 / GP3 硬件在门禁刷卡头现场采集的 18 字节认证交互日志，并同步生成开放 `.mfkey32.log` 文本（不封锁任何外部算密对接） */
+    fun pullExternalReaderDetectionLogs() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val drv = c.externalReaderHub.activeDriver ?: return@launch
+            val logs = drv.readAuthDetectionLogs()
+            val mfkeyText = ExternalKeyRecoveryBridge.exportDetectionLogsAsMfkey32Text(logs)
+            _uiState.update {
+                it.copy(
+                    latestDetectionLogs = logs,
+                    exportedMfkey32LogText = mfkeyText,
+                    statusBannerZh = if (logs.isEmpty()) "硬件探测日志为空" else "已拉取 ${logs.size} 条门禁头认证探测记录（可一键导出 .mfkey32.log 或转发给您的外部算密工具）"
+                )
+            }
+        }
+    }
+
+    // ==================== 9. 开放架构接口：用户自定义机组 · 底层指令零封锁透传 · 外部算密桥接 ====================
+
+    /** 开关「无限制专家模式」（遵循「可提示不参与，但绝不封锁功能」原则：由用户自主接管尾块/特殊卡种底层读写与模拟） */
+    fun setUnrestrictedExpertMode(enabled: Boolean) {
+        cn.nfctoolbox.protocol.TransitWriteSafetyGuard.globalUnrestrictedExpertMode = enabled
+        _uiState.update {
+            it.copy(
+                unrestrictedExpertMode = enabled,
+                statusBannerZh = if (enabled) "已开启无限制专家模式：底层指令与全扇区/特殊卡种操作已完全放行" else "已恢复标准防误刷保护模式"
+            )
+        }
+    }
+
+    /** 保存用户完全自定义的外接读写器/变色龙硬件描述档（自定义 VID:PID、波特率、BLE UUID、协议族、初始化帧） */
+    fun saveUserCustomReaderProfile(profile: UserCustomReaderProfile) {
+        c.externalReaderHub.upsertCustomProfile(profile)
+        _uiState.update { it.copy(statusBannerZh = "已保存自定义外接设备配置：${profile.displayName}") }
+    }
+
+    fun deleteUserCustomReaderProfile(profileId: String) {
+        c.externalReaderHub.deleteCustomProfile(profileId)
+    }
+
+    fun connectExternalWithCustomProfile(target: DiscoveredExternalDevice, profile: UserCustomReaderProfile) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(busy = true, statusBannerZh = "正在按用户自定义配置 [${profile.displayName}] 连接设备...") }
+            c.externalReaderHub.connectWithCustomProfile(target, profile).onSuccess { st ->
+                _uiState.update { it.copy(busy = false, statusBannerZh = "自定义设备已连接：${st.deviceName} (${st.firmwareVersion})") }
+            }.onFailure { e ->
+                _uiState.update { it.copy(busy = false, statusBannerZh = "自定义设备连接失败：${e.message}") }
+            }
+        }
+    }
+
+    /** 零封锁底层固件指令直通（支持 GP3/ChameleonUltra 任意 CMD 如 2002~2012、PN532 任意 D4 指令、ACR122 隧道指令） */
+    fun sendRawExternalCommand(opcodeOrCmd: Int, payloadHex: String = "", timeoutMs: Int = 3000) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val drv = c.externalReaderHub.activeDriver
+            if (drv == null) {
+                _uiState.update { it.copy(statusBannerZh = "请先连接外接设备") }
+                return@launch
+            }
+            val clean = payloadHex.replace(Regex("[:\\s\\-]"), "")
+            val payload = if (clean.isEmpty()) ByteArray(0) else runCatching { clean.hexToByteArray() }.getOrElse {
+                _uiState.update { it.copy(statusBannerZh = "载荷 Hex 格式非法") }
+                return@launch
+            }
+            runCatching { drv.executeRawCustomCommand(opcodeOrCmd, payload, timeoutMs) }
+                .onSuccess { resp ->
+                    val hex = resp.toHexString()
+                    _uiState.update { it.copy(latestRawExternalResponseHex = hex, statusBannerZh = "指令 #$opcodeOrCmd 响应 (${resp.size}B)：$hex") }
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(statusBannerZh = "指令 #$opcodeOrCmd 执行返回：${e.message}") }
+                }
+        }
+    }
+
+    /** 零封锁物理通道原始字节流直通（Raw Hex In -> Raw Hex Out，兼容任何私有固件或 PM3 NG 帧） */
+    fun sendRawExternalWireHex(rawWireHex: String, timeoutMs: Int = 2000) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val drv = c.externalReaderHub.activeDriver ?: return@launch
+            val tx = runCatching { rawWireHex.replace(Regex("[:\\s\\-]"), "").hexToByteArray() }.getOrNull() ?: return@launch
+            runCatching { drv.transceiveRawWireBytes(tx, timeoutMs) }.onSuccess { rx ->
+                val hex = rx.toHexString()
+                _uiState.update { it.copy(latestRawExternalResponseHex = hex, statusBannerZh = "原始帧收发完成 (${rx.size}B)：$hex") }
+            }.onFailure { e ->
+                _uiState.update { it.copy(statusBannerZh = "原始帧发送失败：${e.message}") }
+            }
+        }
+    }
+
+    /** 用户自主配置外部算密服务地址（如本地 Termux 127.0.0.1 端口或自建节点；本软件默认留空不内置） */
+    fun configureUserExternalSolverEndpoint(endpointUrl: String) {
+        ExternalKeyRecoveryBridge.userConfiguredSolverEndpointUrl = endpointUrl.trim()
+        _uiState.update {
+            it.copy(statusBannerZh = if (endpointUrl.isBlank()) "已清空外部算密端点配置" else "已保存用户自定义算密端点：$endpointUrl")
+        }
+    }
+
+    /** 将当前侦测日志打包转发给用户自己配置的外部算密器/插件，并将算出的密钥自动回填入用户密钥本 */
+    fun dispatchDetectionLogsToUserSolverAndImportKeys() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val logs = _uiState.value.latestDetectionLogs
+            if (logs.isEmpty()) {
+                _uiState.update { it.copy(statusBannerZh = "当前没有可转发的门禁侦测日志，请先拉取外设日志") }
+                return@launch
+            }
+            val bundle = ExternalSolverRequestBundle(
+                requestType = "MFKEY32_DETECTION_LOGS",
+                uidHex = logs.first().uidHex,
+                detectionEntries = logs
+            )
+            ExternalKeyRecoveryBridge.dispatchToUserConfiguredSolver(bundle).onSuccess { keys ->
+                val entities = keys.map { KeyDictionaryEntity(keyHex = it, groupName = "外部算密回填") }
+                if (entities.isNotEmpty()) c.database.keyDictionaryDao().insertAll(entities)
+                _uiState.update { it.copy(statusBannerZh = "外部算密完成：已自动导入 ${keys.size} 把密钥至本地密钥本") }
+            }.onFailure { e ->
+                _uiState.update { it.copy(statusBannerZh = e.message ?: "外部算密调用失败") }
+            }
+        }
+    }
+
+    /** 从任意外部算密工具输出的文本 / 剪贴板 / JSON 中一键提取全部 12 位密钥并写入本地密钥库 */
+    fun importKeysFromExternalSolverOutput(rawText: String, sourceLabel: String = "用户导入密钥") {
+        viewModelScope.launch(Dispatchers.IO) {
+            val keys = ExternalKeyRecoveryBridge.parseRecoveredKeysFromExternalOutput(rawText)
+            if (keys.isEmpty()) {
+                _uiState.update { it.copy(statusBannerZh = "未在输入内容中识别到有效的 12 位十六进制密钥") }
+                return@launch
+            }
+            c.database.keyDictionaryDao().insertAll(keys.map { KeyDictionaryEntity(keyHex = it, groupName = sourceLabel) })
+            _uiState.update { it.copy(statusBannerZh = "已成功导入 ${keys.size} 把用户密钥") }
+        }
+    }
+
+    class Factory(private val container: AppContainer) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T = NfcToolboxViewModel(container) as T
+    }
+}

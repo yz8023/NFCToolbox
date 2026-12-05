@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="quick_read"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/shortcut_read_short"
+        android:shortcutLongLabel="@string/shortcut_read_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="cn.nfctoolbox"
+            android:targetClass="cn.nfctoolbox.presentation.MainActivity">
+            <extra android:name="shortcut_target" android:value="READ_INSPECT" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="quick_vinyl"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/shortcut_vinyl_short"
+        android:shortcutLongLabel="@string/shortcut_vinyl_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="cn.nfctoolbox"
+            android:targetClass="cn.nfctoolbox.presentation.MainActivity">
+            <extra android:name="shortcut_target" android:value="MUSIC_VINYL" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="quick_xiaomi"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/shortcut_xiaomi_short"
+        android:shortcutLongLabel="@string/shortcut_xiaomi_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="cn.nfctoolbox"
+            android:targetClass="cn.nfctoolbox.presentation.MainActivity">
+            <extra android:name="shortcut_target" android:value="XIAOMI_TAP" />
+        </intent>
+    </shortcut>
+</shortcuts>

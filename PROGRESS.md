@@ -1,0 +1,80 @@
+# NFC 万能工具箱 (NFCToolbox) — 研发进度追踪 (`PROGRESS.md`)
+
+- **更新时间**：`2026-12-05`
+- **当前阶段**：**底层核心 / 协议 / 外接硬件 / Root 与免 Root 模拟 / 开放扩展架构 100% 完工（待进入最终 UI 设计阶段）**
+- **代码规模**：`49` 个 Kotlin 源文件（`app/src/main` 48 个业务源文件 + `app/src/test` 1 个全链路测试套件），合计 **`15,991+` 行代码**
+- **编译与单测状态**：`Kotlin 2.0.21` + Compose Compiler **0 错误 / 0 警告**，`JUnit 4` **33 组全链路单元测试 `100% PASS (OK 33 tests)`**
+
+---
+
+## 一、核心架构准则（已全库落地校验）
+
+1. **零内置密钥铁律（`0` 条内置密钥 / 默认密码）**：
+   - `DumpAndKeyCodec.STANDARD_PUBLIC_KEYS = emptyList()`；
+   - `app/src/main/assets/default_public_keys.keys` 为纯注释说明头（解析结果 = **`0` 条**）；
+   - 全库源码不包含任何硬编码扇区密钥（连 `FFFFFFFFFFFF`、`A0A1A2A3A4A5`、`D3F7D3F7D3F7`、`000000000000` 或默认 NTAG 密码均不内置），100% 由用户自主配置导入，条数与体积不设上限。
+2. **不内置、不参与，但绝不封锁（零功能阉割）**：
+   - 不内置离线密码学破解算法，但开放全部底层硬件原始指令码直通（`executeRawCustomCommand` 覆盖 `0..65535` 全范围指令）、原始字节流收发（`transceiveRawWireBytes`）、标准 `.mfkey32.log` / JSON 侦测日志导出、用户自备外部算密 HTTP/插件回填桥接（`ExternalKeyRecoveryBridge`）、无上限自定义外接机组（`UserCustomReaderProfile`）及专家无限制模式开关（`globalUnrestrictedExpertMode`）。
+3. **100% 真机硬件级射频读写（严禁任何 Web NFC / 网页演示逻辑）**：
+   - 全链路基于 Android 原生 `android.nfc.tech.*`（`Ndef`、`NdefFormatable`、`MifareUltralight`、`MifareClassic`、`IsoDep`、`NfcA/B/F/V`）与外接硬件真实串口/CCID/BLE GATT 帧协议实现，每次写卡执行底层字节级回读一致性校验。
+
+---
+
+## 二、已完成模块清单 (`100% Done`)
+
+### [x] 1. 多协议射频抽象与卡片全维鉴伪 (`cn.nfctoolbox.nfc` / `cn.nfctoolbox.protocol`)
+- [x] `TagHandle` 统一硬件抽象端口（同时适配手机内置 `AndroidTagHandle`、外接读卡器 `ExternalReaderTagHandle` 与单测内存仿真卡）
+- [x] 本机 NFC 控制器芯片厂商与型号自动探测（`DeviceNfcChipDetector`：NXP `PN553/557/SN100x/SN220x`、ST `ST21NFC/ST54J/L`、Samsung、Broadcom 等）
+- [x] 全协议识别：`ISO 14443-3A/4`、`ISO 14443-3B`、`JIS X 6319-4 (FeliCa)`、`ISO 15693 (NfcV)`、`Mifare Classic Mini/1K/4K`、`Ultralight / C / EV1 / NTAG210~216 / NTAG424 DNA`、`DESFire EV1/EV2/EV3`
+- [x] 正反向 Hex UID、BCC 校验、韦根 26/34 与门禁白卡 8H10D 喷码双向反推（`AccessCardNumberCodec`）
+- [x] NXP `secp128r1` 原厂 ECDSA 32B 签名离线验真（`SignatureVerifier`）、NTAG 424 DNA `AES-128-CMAC (RFC 4493)` 动态验签、Ultralight C 双倍长 `3DES` 双向认证
+
+### [x] 2. Mifare Classic (M1) & NTAG 深度读写与跨硬件生态互导 (`cn.nfctoolbox.cardops`)
+- [x] 用户自定义密钥本多线程流式解析与设备温控/内存负压调度器（`DeviceLoadAndConcurrencyGovernor`，并发线程与射频间隔无窄限锁死）
+- [x] M1 全扇区 / 多扇区勾选按需读写（`selectedSectors`）、MRU 命中密钥缓存、实时进度流与随时取消
+- [x] 全代系魔术白卡无损探测与 0 块改号：一代 UID（`0x40/0x43` 7-bit 后门）、二代 CUID/UFUID（含 `0xE100` 封卡）、三代 Gen3 APDU 魔术卡
+- [x] 真机未格式化空白 M1 卡单次射频会话原子初始化 `MAD1`（标准 `CRC-8 0x1D`）+ 多扇区连续 NDEF TLV 直写与扇区级直接回读比对
+- [x] NTAG213/215/216 标准 Type-2 TLV 页级状态机读写（精确识别第 3 页 `CC` 用户区上限、完整跳过原厂 `01 03` Lock Control TLV、防越界误写尾部动态锁定位）、`.bin` 防变砖时序烧录、24-bit 硬件计数器读取与 `ASCII Mirror` 动态镜像
+- [x] M1 标准值块（`Value Block`）硬件充扣与落盘、门禁滚动码/动态计次刷前刷后双快照防刷死审计（`RollingCodeAuditor`）
+- [x] 跨硬件无损互导：Flipper Zero `.nfc` (v4)、Proxmark3 / ChameleonUltra `.json` (`mfcard`)、MCT `.mct`、`.eml`、`.mfd/.bin` 双向转换与逐块 Diff 对比
+
+### [x] 3. 交通一卡通与金融卡深度只读解析 (`cn.nfctoolbox.protocol`)
+- [x] 全国交通一卡通（`T-Union` 50+ 城市代码表）、深圳通、岭南通/羊城通、上海公共交通卡、北京市政一卡通及 FeliCa（八达通/Suica）余额、卡号、有效期、进出站闸机与最近交易明细只读提取
+- [x] 国际 EMV / 银联 PBOC 非接金融卡递归 `BER-TLV` + 动态零金额安全 `PDOL` 只读解析（卡号 PAN 自动脱敏掩码）
+- [x] `TransitWriteSafetyGuard` 默认防误写保护 + 用户可自主切换的专家无限制模式（`globalUnrestrictedExpertMode`）
+
+### [x] 4. 支付宝「碰一碰 / 小蓝环」真机硬件级引擎与国内高频生态 (`cn.nfctoolbox.domain`)
+- [x] **支付宝碰一碰精准三步引擎（`AlipayTouchAndRingEngine`）**：
+  1. 支持离线识别收款码图片（含反色/带边框海报多通道解码）或粘贴链接（如 `https://qr.alipay.com/fkx...?t=...`），精准提取纯收款码参数 `fkx...`；
+  2. 无实体蓝环默认拼接至标准 `https://render.alipay.com/p/s/ulink/sn?s=dc&scheme=alipay%3A%2F%2Fnfc%2Fapp%3Fid%3D10000007%26actionType%3Droute%26codeContent%3Dhttps%253A%252F%252Fqr.alipay.com%252F` 模板；有蓝环商家支持手动自定义模板/内层双转义参数，或**直接用真机 NFC / 外接读卡器贴实体蓝环无损读取提取商家前缀与尾部参数并一键补充/替换收款码**（同时兼容半成品裸收款码旧卡自动补齐双记录）；
+  3. 严格锁定两步 NDEF 记录顺序（**① `Record[0]` 完整 `render.alipay.com` 链接 URL -> ② `Record[1]` 打开应用 `com.eg.android.AlipayGphone` AAR**，构建期与写入期双重强制校验，颠倒即拦截，写后强制字节级回读比对）。
+- [x] 本机免卡「自刷回环测试器」（`SelfTapLoopbackEngine`）、碰一碰音乐黑胶唱片墙、36+ 国内主流 App Scheme 直达与远程热更新、小米妙享碰一碰 / 华为鸿蒙一碰连、`AES-256-GCM` 私密加密胶囊、挪车贴矢量二维码/条形码生成、多条件自动化工作流（时间段/Wi-Fi/电量/TTS/Webhook）
+
+### [x] 5. Android 15+ 免 Root & Root 四级实时卡片模拟 (`cn.nfctoolbox.root`)
+- [x] 融合 `PixelCardEmulator` 双免 Root 后端（`NfcOemExtension` + `VendorNci CORE_SET_CONFIG` 7 项原厂参数快照与无损恢复）
+- [x] Magisk / KernelSU / APatch Root 下 `libnfc-nci.conf` / `libnfc-nxp.conf` 动态绑定与 Systemless 模块持久化
+- [x] 双模 HCE 服务（Type-4 隔空分享兼容 iOS/Android + `00 D6` 虚拟空白靶卡抓包接收）、下拉控制中心快捷切卡磁贴与桌面小组件
+
+### [x] 6. 十大预设外接硬件 + 第三方 `GP3` 全系 + 无上限自定义机组 (`cn.nfctoolbox.external`)
+- [x] 10 大预设机型即插即用驱动：`532 (PCR532)`、`532Pro (PCR532 Pro)`、`熊猫青春版`、`熊猫2代`、`熊猫3代Pro`、`熊猫3代Ultra`、`654`、`122 (ACR122U)`、`变色龙经典版 (ChameleonMini)`、`Chameleon Ultra / Lite`
+- [x] 独立第三方国产 `GP3` 全系（`GP3 / GP3.0 / GP3-Lite / GP3-Pro / GP3-Ultra`）蓝牙广播自动识别 + 握手期 `CMD 1019` 自动区分 8 槽与 16 槽硬件
+- [x] 物理通道全覆盖：USB OTG 串口（`CH340/CP210x/FTDI/PL2303/CDC-ACM`）+ USB `CCID` + 经典蓝牙 `SPP` + 低功耗 `BLE GATT`（支持用户自定义 UUID 最高优先级匹配、`6E400001`、`FFE0`、`FF00`、`FFF0`、`00001101` 及通用特征自动发现、`247B` MTU 协商与 CCCD 描述符写入同步门闩）
+- [x] `PCR532 / 532Pro` 认证失败 `HALT` 自动重选卡恢复 + 一代 UID `0x40/0x43` 硬件寄存器级直写 0 块 + 手机/手环门禁三步法复制引导
+- [x] `OpenHardwareAndSolverBridge`：无上限 `UserCustomReaderProfile` 自定义机组、零封锁原始指令直通、`.mfkey32.log` 导出与用户自备算密引擎桥接
+
+### [x] 7. 本地持久化、12 大卡品智能分类与加密保险箱 (`cn.nfctoolbox.data` / `presentation`)
+- [x] Room v3 十表本地数据库 + 6 层标准决策树 12 大卡品自动分类器（`CardProductClassifier.STANDARD_RULEBOOK`，附带命中规则 ID 与行业标准依据）
+- [x] `PBKDF2-HMAC-SHA256` + `AES-256-GCM` 本地离线加密备份包（`.nfcbak` v3）导入导出
+- [x] `NfcToolboxViewModel` 全量 `StateFlow<ToolboxUiState>` 与全部读写/模拟/外设/自定义机组/支付宝蓝环/开放算密操作方法 100% 暴露就绪
+
+---
+
+## 三、待办事项 / 下一阶段路线图 (`Roadmap`)
+
+- [ ] **阶段八（下一阶段）：正式版 Jetpack Compose + Material 3 全量 UI 界面设计与交互实现**
+  - [ ] 首页仪表盘与快捷读卡/实时模拟卡片流视图
+  - [ ] 12 大卡品分类卡包页（门禁/梯控/交通只读详情/音乐唱片/支付宝碰一碰等卡片拟物化展示）
+  - [ ] 支付宝「碰一碰 / 小蓝环」专属制作页（扫码选图 / 粘贴链接 / NFC 贴实体蓝环读取补充 / 四项参数一键复制 / 严格双步写入状态指示）
+  - [ ] M1 扇区工作台（十六进制高亮块编辑器、按需扇区勾选器、密钥库导入管理、滚动码双快照对比视图）
+  - [ ] 外接硬件与自定义机组管理中心（USB/BLE 扫描连接、8/16+ 卡槽可视化管理、侦测日志导出与自定义算密服务配置、原始指令调试台）
+  - [ ] 自动化工作流编排页、本机芯片/Root/免Root权限诊断页与 `.nfcbak` 加密备份设置页
