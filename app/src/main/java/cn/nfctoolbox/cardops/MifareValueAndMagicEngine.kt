@@ -78,8 +78,15 @@ object MagicCardOps {
      */
     fun detectMagicCardGeneration(
         tag: TagHandle,
-        knownKeysHex: List<String> = DumpAndKeyCodec.STANDARD_PUBLIC_KEYS
+        knownKeysHex: List<String> = DumpAndKeyCodec.STANDARD_PUBLIC_KEYS,
+        optionalGen4Password4Hex: String? = null
     ): MagicCardGeneration {
+        // 0. 若用户提供了 4 字节 Gen4 密码，优先无损探测 Gen4 Ultimate Magic Card (`CF <pwd> CC`)
+        if (!optionalGen4Password4Hex.isNullOrBlank()) {
+            val gen4Hit = Gen4UltimateMagicEngine.probeGen4Version(tag, optionalGen4Password4Hex).isSuccess
+            if (gen4Hit) return MagicCardGeneration.GEN4_ULTIMATE_GTU
+        }
+
         // 1. 检测一代 UID 0x40 后门响应 (ACK = 0x0A)
         val gen1Hit = runCatching {
             tag.nfcA()?.useConnected { raw ->
@@ -135,10 +142,139 @@ object MagicCardOps {
     fun sealUfuidCardPermanently(tag: TagHandle): Result<Unit> = runCatching {
         val nfcA = tag.nfcA() ?: error("无法打开 NfcA 通道")
         nfcA.useConnected { raw ->
-            raw.transceive(cn.nfctoolbox.core.Crc14443.appendCrcA(byteArrayOf(0xE1.toByte(), 0x00)))
-            raw.transceive(cn.nfctoolbox.core.Crc14443.appendCrcA(byteArrayOf(0xE1.toByte(), 0x01)))
+            raw.transceive(byteArrayOf(0xE1.toByte(), 0x00))
+            raw.transceive(byteArrayOf(0xE1.toByte(), 0x01))
         }
     }
+
+    /**
+     * MTools 全代系「UID 改写器 (UID Changer)」统一入口：
+     * 支持 Gen1A (`0x40/0x43`)、Gen2 CUID / UFUID（可选写完封卡）、Gen3 (`90F0CCCC10`)、
+     * Gen4 Classic (4B/7B/10B `CF..CD00`) 以及 Magic Ultralight / NTAG21x (`A2 00..02` 7B 双 BCC 自动重算)！
+     */
+    fun changeUidUniversal(
+        tag: TagHandle,
+        targetUidHex: String,
+        preferredMode: MagicUidWriteMode,
+        sector0Key6Hex: String? = null,
+        gen4Password4Hex: String? = null,
+        sakHex: String = "08",
+        atqaWireHex: String = "0400",
+        factoryInfo8Hex: String = "6263646566676869",
+        sealUfuidAfterWrite: Boolean = false
+    ): Result<String> = runCatching {
+        val cleanUid = HexUtils.cleanHex(targetUidHex)
+        require(cleanUid.length in setOf(8, 14, 20) && HexUtils.isValidHex(cleanUid)) {
+            "目标 UID 必须为 4 字节(8位)、7 字节(14位) 或 10 字节(20位) 十六进制字符串"
+        }
+        val uidBytes = cleanUid.hexToByteArray()
+        if (uidBytes.size == 4) {
+            require(uidBytes[0] != 0x88.toByte()) { "4 字节 UID 首字节禁止为 0x88 级联标志" }
+        }
+
+        when (preferredMode) {
+            MagicUidWriteMode.GEN2_CUID_SECTOR0 -> {
+                require(uidBytes.size == 4) { "标准 M1 CUID 0 块直写要求 4 字节 UID" }
+                val cleanKey = HexUtils.cleanHex(sector0Key6Hex.orEmpty())
+                require(cleanKey.length == 12 && HexUtils.isValidHex(cleanKey)) {
+                    "CUID 写 0 块需要提供您配置的 6 字节（12 位 Hex）0 扇区密钥（0 内置密钥）"
+                }
+                val keyBytes = cleanKey.hexToByteArray()
+                val mc = tag.mifareClassic() ?: error("当前设备或标签不支持 MIFARE Classic 扇区认证")
+                mc.useConnected { port ->
+                    val ok = port.authenticateSectorWithKeyA(0, keyBytes) || port.authenticateSectorWithKeyB(0, keyBytes)
+                    require(ok) { "0 扇区密钥认证失败" }
+                    val existing = runCatching { port.readBlock(0) }.getOrNull()
+                    val tail11 = if (existing != null && existing.size == 16) {
+                        existing.copyOfRange(5, 16)
+                    } else {
+                        (HexUtils.cleanHex(sakHex).padStart(2, '0').takeLast(2) +
+                            HexUtils.cleanHex(atqaWireHex).padStart(4, '0').take(4) +
+                            HexUtils.cleanHex(factoryInfo8Hex).padEnd(16, '0').take(16)).hexToByteArray()
+                    }
+                    val block0 = uidBytes + byteArrayOf(HexUtils.computeBcc(uidBytes)) + tail11
+                    port.writeBlock(0, block0)
+                }
+                if (sealUfuidAfterWrite) {
+                    sealUfuidCardPermanently(tag).getOrThrow()
+                }
+                "二代 CUID${if (sealUfuidAfterWrite) "/UFUID(已封卡)" else ""} UID 已成功改写为 $cleanUid"
+            }
+
+            MagicUidWriteMode.GEN1A_BACKDOOR_40_43 -> {
+                require(uidBytes.size == 4) { "一代 UID 后门白卡要求 4 字节 UID" }
+                val tail11 = (HexUtils.cleanHex(sakHex).padStart(2, '0').takeLast(2) +
+                    HexUtils.cleanHex(atqaWireHex).padStart(4, '0').take(4) +
+                    HexUtils.cleanHex(factoryInfo8Hex).padEnd(16, '0').take(16)).hexToByteArray()
+                val block0 = uidBytes + byteArrayOf(HexUtils.computeBcc(uidBytes)) + tail11
+                val extHandle = tag as? cn.nfctoolbox.external.ExternalReaderTagHandle
+                if (extHandle != null) {
+                    val ok = extHandle.driver.writeGen1aMagicBlock0(block0)
+                    require(ok) { "外接读卡器一代 UID 后门写 0 块未获 ACK" }
+                } else {
+                    val nfcA = tag.nfcA() ?: error("当前通道不支持 NfcA")
+                    nfcA.useConnected { raw ->
+                        raw.transceive(byteArrayOf(0x40))
+                        raw.transceive(byteArrayOf(0x43))
+                        raw.transceive(byteArrayOf(0xA0.toByte(), 0x00) + block0)
+                    }
+                }
+                "一代 UID 后门卡 (`0x40/0x43`) UID 已成功改写为 $cleanUid"
+            }
+
+            MagicUidWriteMode.GEN3_APDU_90F0 -> {
+                require(uidBytes.size == 4) { "三代 Gen3 APDU 改号卡要求 4 字节 UID" }
+                val tail11 = (HexUtils.cleanHex(sakHex).padStart(2, '0').takeLast(2) +
+                    HexUtils.cleanHex(atqaWireHex).padStart(4, '0').take(4) +
+                    HexUtils.cleanHex(factoryInfo8Hex).padEnd(16, '0').take(16)).hexToByteArray()
+                writeGen3MagicBlock0(tag, uidBytes, tail11).getOrThrow()
+                "三代 Gen3 (`90F0CCCC10`) UID 已成功改写为 $cleanUid"
+            }
+
+            MagicUidWriteMode.GEN4_ULTIMATE_CF -> {
+                val pwd = Gen4UltimateMagicEngine.requireValidGen4Password(gen4Password4Hex.orEmpty())
+                val uidEnum = when (uidBytes.size) {
+                    4 -> Gen4UidLength.BYTES_4
+                    7 -> Gen4UidLength.BYTES_7
+                    10 -> Gen4UidLength.BYTES_10
+                    else -> error("不支持的 UID 长度")
+                }
+                val b0 = Gen4UltimateMagicEngine.assembleClassicBlock0(
+                    uidBytes = uidBytes,
+                    sakByte = HexUtils.cleanHex(sakHex).padStart(2, '0').takeLast(2).toInt(16).toByte(),
+                    atqaWire2Bytes = HexUtils.cleanHex(atqaWireHex).padStart(4, '0').take(4).hexToByteArray(),
+                    factoryInfoBytes = HexUtils.cleanHex(factoryInfo8Hex).padEnd(16, '0').take(16).hexToByteArray()
+                )
+                val nfcA = tag.nfcA() ?: error("无法打开 NfcA 通道")
+                nfcA.useConnected { raw ->
+                    raw.transceive(("CF${pwd}68%02X".format(uidEnum.codeByte)).hexToByteArray())
+                }
+                Gen4UltimateMagicEngine.backdoorWriteBlock(tag, pwd, 0, b0).getOrThrow()
+                "四代 Gen4 (`0xCF`) ${uidEnum.labelEn} UID 已成功改写为 $cleanUid"
+            }
+
+            MagicUidWriteMode.MAGIC_ULTRALIGHT_NTAG_7B -> {
+                require(uidBytes.size == 7) { "Magic Ultralight / NTAG 改号要求 7 字节 (14位 Hex) UID" }
+                val pages = Gen4UltimateMagicEngine.assembleUltralightUidPages(uidBytes)
+                val nfcA = tag.nfcA() ?: error("无法打开 NfcA 通道")
+                nfcA.useConnected { raw ->
+                    raw.transceive(byteArrayOf(0xA2.toByte(), 0x00) + pages[0])
+                    raw.transceive(byteArrayOf(0xA2.toByte(), 0x01) + pages[1])
+                    raw.transceive(byteArrayOf(0xA2.toByte(), 0x02) + pages[2])
+                }
+                "Magic Ultralight / NTAG 7 字节 UID 已成功改写为 $cleanUid（BCC0/BCC1 已自动重算）"
+            }
+        }
+    }
+}
+
+@kotlinx.serialization.Serializable
+enum class MagicUidWriteMode(val labelZh: String) {
+    GEN2_CUID_SECTOR0("Gen2 CUID / UFUID (密钥认证直写 0 块)"),
+    GEN1A_BACKDOOR_40_43("Gen1A UID 后门卡 (0x40/0x43 免密直写)"),
+    GEN3_APDU_90F0("Gen3 APDU 魔术卡 (90F0CCCC10 直写)"),
+    GEN4_ULTIMATE_CF("Gen4 Ultimate Magic Card (0xCF 4B/7B/10B 改号)"),
+    MAGIC_ULTRALIGHT_NTAG_7B("Magic Ultralight / NTAG21x (A2 直写 Pages 0..2 双 BCC)")
 }
 
 /**

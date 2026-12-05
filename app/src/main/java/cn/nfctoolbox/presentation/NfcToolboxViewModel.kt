@@ -59,7 +59,11 @@ enum class ActiveTagMode {
     ULTRALIGHT_C_3DES_AUTH,
     RF_STABILITY_BENCHMARK,
     WRITE_ALIPAY_TOUCH_TAG,
-    READ_ALIPAY_BLUE_RING_TEMPLATE
+    READ_ALIPAY_BLUE_RING_TEMPLATE,
+    GEN4_READ_CONFIG,
+    GEN4_EXECUTE_GUI_CONFIG,
+    UNIVERSAL_UID_CHANGER,
+    CONTINUOUS_TAG_SCANNER
 }
 
 data class PendingValueBlockRequest(
@@ -133,7 +137,23 @@ data class ToolboxUiState(
     val latestDetectionLogs: List<ReaderAuthDetectionEntry> = emptyList(),
     val pendingValueBlockReq: PendingValueBlockRequest = PendingValueBlockRequest(),
     val pendingNtagPwdReq: PendingNtagPasswordRequest = PendingNtagPasswordRequest(),
-    val pendingAsciiMirrorReq: PendingAsciiMirrorRequest = PendingAsciiMirrorRequest()
+    val pendingAsciiMirrorReq: PendingAsciiMirrorRequest = PendingAsciiMirrorRequest(),
+    // MTools BLE + Gen4 GUI + Pixl.js + 部分备份新增状态（严守 0 内置密钥/密码红线）
+    val gen4GuiConfig: Gen4GuiConfigRequest = Gen4GuiConfigRequest(),
+    val latestGen4Readback: Gen4CardReadbackInfo? = null,
+    val latestGen4ExecutionReport: Gen4ExecutionReport? = null,
+    val pendingUniversalUidHex: String = "",
+    val pendingUniversalUidMode: MagicUidWriteMode = MagicUidWriteMode.GEN2_CUID_SECTOR0,
+    val pendingSealUfuid: Boolean = false,
+    val latestHexCalculatorResult: HexCalculatorResult? = null,
+    val terminalLogs: List<TerminalLogEntry> = emptyList(),
+    val commandSnippets: List<CommandSnippet> = emptyList(),
+    val continuousScannedTags: List<ScannedTagLogItem> = emptyList(),
+    val pixlDrives: List<PixlDriveInfo> = emptyList(),
+    val pixlCurrentDir: String = "E:/",
+    val pixlFolderEntries: List<PixlVfsEntry> = emptyList(),
+    val cardHistoryKeys: Map<String, CardHistoryKeyRecord> = emptyMap(),
+    val latestBackupPreview: BackupManifestPreview? = null
 )
 
 /**
@@ -167,6 +187,11 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
     val externalAutoProbeReport: StateFlow<ExternalAutoProbeReport?> = c.externalReaderHub.latestAutoProbeReport
     val externalHardwareSlots: StateFlow<List<HardwareEmulatorSlotInfo>> = c.externalReaderHub.hardwareSlots
     val userCustomReaderProfiles: StateFlow<List<UserCustomReaderProfile>> = c.externalReaderHub.userCustomProfiles
+    val quickConnectDevices: StateFlow<List<QuickConnectDeviceRecord>> = c.externalReaderHub.quickConnectDevices
+
+    private val continuousScannerSession = ContinuousTagScannerSession(deduplicateByUid = true)
+    @Volatile
+    private var latestTagRef: TagHandle? = null
 
     // 标准化 6 层卡品自动分类规范表 + Room 持久化全表响应式数据流
     val standardClassificationRulebook: List<CardClassificationRuleSpec> = CardProductClassifier.STANDARD_RULEBOOK
@@ -222,11 +247,13 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
     // ==================== 1. NFC 贴卡全模式异步路由处理 ====================
 
     private fun handleDiscoveredTag(tag: TagHandle) {
+        latestTagRef = tag
         activeTagJob?.cancel()
         activeTagJob = viewModelScope.launch(Dispatchers.IO) {
             _uiState.update { it.copy(busy = true) }
-            val userKeys = c.database.keyDictionaryDao().getAllKeysHex()
             val uidHex = tag.uid.toHexString()
+            val cardPriorityKeys = _uiState.value.cardHistoryKeys[uidHex]?.flattenedPriorityKeys().orEmpty()
+            val userKeys = (cardPriorityKeys + c.database.keyDictionaryDao().getAllKeysHex()).distinct()
             val alias = c.database.cardAliasDao().findByUid(uidHex)?.aliasName
 
             when (_uiState.value.activeMode) {
@@ -373,12 +400,16 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
                                 mctContent = DumpAndKeyCodec.exportToMctText(dump)
                             )
                         )
+                        val cardKeyRec = MifareKeyIntelligence.buildCardHistoryKeyRecord(dump)
                         _uiState.update {
                             it.copy(
                                 busy = false,
                                 latestDump = dump,
                                 latestRollingCodeReport = staticAudit,
                                 latestMultiSectorAssessment = multiAssessment ?: it.latestMultiSectorAssessment,
+                                cardHistoryKeys = if (cardKeyRec.sectorKeys.isNotEmpty()) {
+                                    it.cardHistoryKeys + (dump.uidHex.uppercase() to cardKeyRec)
+                                } else it.cardHistoryKeys,
                                 statusBannerZh = "扇区转储成功：${dump.sectors.size} 扇区 (${staticAudit.riskLevel.labelZh})"
                             )
                         }
@@ -600,6 +631,87 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
                                 statusBannerZh = "NFC 读取蓝环提取失败：${e.message}"
                             )
                         }
+                    }
+                }
+
+                ActiveTagMode.GEN4_READ_CONFIG -> {
+                    val pwd = _uiState.value.gen4GuiConfig.password4Hex
+                    Gen4UltimateMagicEngine.readGen4Config(tag, pwd).onSuccess { info ->
+                        val updatedCfg = _uiState.value.gen4GuiConfig.copy(
+                            mifareFamily = info.mifareFamily,
+                            uidLength = info.uidLength,
+                            ultralightSubMode = info.ultralightSubMode,
+                            shadowMode = info.shadowMode,
+                            uidHex = info.uidHex.ifBlank { _uiState.value.gen4GuiConfig.uidHex },
+                            sakHex = info.sakHex,
+                            atqaHex = info.atqaWireHex,
+                            atsHex = info.atsHex,
+                            factoryInfoHex = info.factoryInfoHex.ifBlank { _uiState.value.gen4GuiConfig.factoryInfoHex },
+                            blocksCount = info.blocksCount,
+                            optionalUlVersion8Hex = info.ulVersion8Hex
+                        )
+                        _uiState.update {
+                            it.copy(
+                                busy = false,
+                                activeMode = ActiveTagMode.READ_INSPECT,
+                                gen4GuiConfig = updatedCfg,
+                                latestGen4Readback = info,
+                                statusBannerZh = info.summaryZh
+                            )
+                        }
+                    }.onFailure { e ->
+                        _uiState.update { it.copy(busy = false, statusBannerZh = "Gen4 读取失败：${e.message}") }
+                    }
+                }
+
+                ActiveTagMode.GEN4_EXECUTE_GUI_CONFIG -> {
+                    val req = _uiState.value.gen4GuiConfig
+                    Gen4UltimateMagicEngine.executeGen4GuiConfig(tag, req).onSuccess { execReport ->
+                        _uiState.update {
+                            it.copy(
+                                busy = false,
+                                activeMode = ActiveTagMode.READ_INSPECT,
+                                latestGen4ExecutionReport = execReport,
+                                statusBannerZh = execReport.summaryZh
+                            )
+                        }
+                    }.onFailure { e ->
+                        _uiState.update { it.copy(busy = false, statusBannerZh = "Gen4 配置写入失败：${e.message}") }
+                    }
+                }
+
+                ActiveTagMode.UNIVERSAL_UID_CHANGER -> {
+                    val st = _uiState.value
+                    val res = MagicCardOps.changeUidUniversal(
+                        tag = tag,
+                        targetUidHex = st.pendingUniversalUidHex,
+                        preferredMode = st.pendingUniversalUidMode,
+                        sector0Key6Hex = userKeys.firstOrNull(),
+                        gen4Password4Hex = st.gen4GuiConfig.password4Hex,
+                        sakHex = st.gen4GuiConfig.sakHex,
+                        atqaWireHex = st.gen4GuiConfig.atqaHex,
+                        factoryInfo8Hex = st.gen4GuiConfig.factoryInfoHex.ifBlank { "6263646566676869" },
+                        sealUfuidAfterWrite = st.pendingSealUfuid
+                    )
+                    _uiState.update {
+                        it.copy(
+                            busy = false,
+                            activeMode = if (res.isSuccess) ActiveTagMode.READ_INSPECT else it.activeMode,
+                            statusBannerZh = res.getOrElse { e -> "UID 改写失败：${e.message}" }
+                        )
+                    }
+                }
+
+                ActiveTagMode.CONTINUOUS_TAG_SCANNER -> {
+                    val report = c.tagInspector.inspect(tag, userKeys, alias)
+                    val logged = continuousScannerSession.recordInspectedTag(report)
+                    _uiState.update {
+                        it.copy(
+                            busy = false,
+                            latestReport = report,
+                            continuousScannedTags = continuousScannerSession.snapshot(),
+                            statusBannerZh = "连续扫描 #${logged.sequenceNo}：UID=${logged.uidHex} (8H10D=${logged.card10DReversed8H10D}, 累计=${logged.hitCount}次)"
+                        )
                     }
                 }
             }
@@ -1711,6 +1823,353 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
             }
             c.database.keyDictionaryDao().insertAll(keys.map { KeyDictionaryEntity(keyHex = it, groupName = sourceLabel) })
             _uiState.update { it.copy(statusBannerZh = "已成功导入 ${keys.size} 把用户密钥") }
+        }
+    }
+
+    // ==================== 11. Gen4 GUI (Ultimate Magic Card)、MTools BLE 全家桶、Pixl.js 与部分数据备份 ====================
+
+    fun updateGen4GuiConfig(transform: (Gen4GuiConfigRequest) -> Gen4GuiConfigRequest) {
+        _uiState.update { it.copy(gen4GuiConfig = transform(it.gen4GuiConfig)) }
+    }
+
+    fun randomizeGen4Uid() {
+        _uiState.update { st ->
+            val rnd = Gen4UltimateMagicEngine.generateRandomValidUidHex(st.gen4GuiConfig.uidLength)
+            st.copy(
+                gen4GuiConfig = st.gen4GuiConfig.copy(uidHex = rnd),
+                statusBannerZh = "已随机生成合规 ${st.gen4GuiConfig.uidLength.labelEn} UID：$rnd"
+            )
+        }
+    }
+
+    fun autoRecommendGen4Preset(prefer4kWhenClassic: Boolean = false) {
+        _uiState.update { st ->
+            val updated = Gen4UltimateMagicEngine.recommendPreset(st.gen4GuiConfig, prefer4kWhenClassic)
+            st.copy(
+                gen4GuiConfig = updated,
+                statusBannerZh = "已匹配推荐参数：SAK=${updated.sakHex}, ATQA=${updated.atqaHex}, 块数=${updated.blocksCount}"
+            )
+        }
+    }
+
+    fun fillGen4GuiFromLatestInspectedCard() {
+        val rep = _uiState.value.latestReport
+        if (rep == null) {
+            _uiState.update { it.copy(statusBannerZh = "暂无已读取的原卡信息，请先读一张原卡后再一键提取") }
+            return
+        }
+        _uiState.update { st ->
+            val filled = Gen4UltimateMagicEngine.populateFromInspectionReport(rep, st.gen4GuiConfig.password4Hex)
+            st.copy(gen4GuiConfig = filled, statusBannerZh = "已从原卡 (${rep.uidHex}) 提取全部参数至 Gen4 GUI")
+        }
+    }
+
+    fun armGen4ReadConfig() {
+        _uiState.update {
+            it.copy(
+                activeMode = ActiveTagMode.GEN4_READ_CONFIG,
+                statusBannerZh = "已就绪：请将 Gen4 Ultimate Magic Card 贴近手机或外接读卡器读取当前配置"
+            )
+        }
+    }
+
+    fun armGen4ExecuteConfig() {
+        _uiState.update {
+            it.copy(
+                activeMode = ActiveTagMode.GEN4_EXECUTE_GUI_CONFIG,
+                statusBannerZh = "Gen4 配置已锁定就绪：请将 Gen4 魔术卡贴近感应区执行全量烧录"
+            )
+        }
+    }
+
+    fun executeGen4ViaConnectedExternalReader() {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.externalReaderHub.pollHfCardOnceAndDispatch().onSuccess { extTag ->
+                Gen4UltimateMagicEngine.executeGen4GuiConfig(extTag, _uiState.value.gen4GuiConfig).onSuccess { rep ->
+                    _uiState.update { it.copy(latestGen4ExecutionReport = rep, statusBannerZh = rep.summaryZh) }
+                }.onFailure { e ->
+                    _uiState.update { it.copy(statusBannerZh = "外设执行 Gen4 配置失败：${e.message}") }
+                }
+            }.onFailure { e ->
+                _uiState.update { it.copy(statusBannerZh = e.message ?: "外设未检测到卡片") }
+            }
+        }
+    }
+
+    fun armUniversalUidChanger(targetUidHex: String, mode: MagicUidWriteMode, sealUfuidAfter: Boolean = false) {
+        _uiState.update {
+            it.copy(
+                activeMode = ActiveTagMode.UNIVERSAL_UID_CHANGER,
+                pendingUniversalUidHex = targetUidHex,
+                pendingUniversalUidMode = mode,
+                pendingSealUfuid = sealUfuidAfter,
+                statusBannerZh = "UID 改写器已就绪 (${mode.labelZh} -> $targetUidHex)：请贴近目标魔术卡"
+            )
+        }
+    }
+
+    fun calculateHexAndChecksums(hexInput: String) {
+        HexAndCrcCalculatorEngine.analyzeHex(hexInput).onSuccess { res ->
+            _uiState.update { it.copy(latestHexCalculatorResult = res, statusBannerZh = "HEX 计算完成：CRC14A=${res.crc16Iso14443ALittleEndianHex}, XOR=${res.xor1ByteHex}, LRC=${res.twosComplementLrcHex}") }
+        }.onFailure { e ->
+            _uiState.update { it.copy(statusBannerZh = e.message ?: "HEX 计算输入有误") }
+        }
+    }
+
+    fun highlightMifareDumpBlock(
+        sectorIndex: Int,
+        blockIndexInSector: Int,
+        blocksInSector: Int,
+        blockHex32: String,
+        uidLengthBytes: Int = 4,
+        baselineBlockHex32: String? = null
+    ): List<HighlightedByteSpan> = DumpByteSyntaxHighlighter.highlightMifareBlock(
+        sectorIndex = sectorIndex,
+        blockIndexInSector = blockIndexInSector,
+        blocksInSector = blocksInSector,
+        blockHex32 = blockHex32,
+        uidLengthBytes = uidLengthBytes,
+        baselineBlockHex32 = baselineBlockHex32
+    )
+
+    fun highlightUltralightPage(pageIndex: Int, totalPages: Int, pageHex8: String): List<HighlightedByteSpan> =
+        DumpByteSyntaxHighlighter.highlightUltralightPage(pageIndex, totalPages, pageHex8)
+
+    fun executeTerminalCliCommand(commandLine: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val entry = CliTerminalAndSnippetEngine.executeCliCommand(
+                rawCommandLine = commandLine,
+                activeTag = latestTagRef,
+                externalDriver = c.externalReaderHub.activeDriver
+            )
+            _uiState.update {
+                it.copy(
+                    terminalLogs = (it.terminalLogs + entry).takeLast(300),
+                    statusBannerZh = entry.messageZh.lineSequence().firstOrNull().orEmpty()
+                )
+            }
+        }
+    }
+
+    fun saveCommandSnippet(snippet: CommandSnippet) {
+        _uiState.update { st ->
+            st.copy(
+                commandSnippets = st.commandSnippets.filterNot { it.snippetId == snippet.snippetId } + snippet,
+                statusBannerZh = "已保存指令片段：${snippet.title}"
+            )
+        }
+    }
+
+    fun deleteCommandSnippet(snippetId: String) {
+        _uiState.update { st ->
+            st.copy(commandSnippets = st.commandSnippets.filterNot { it.snippetId == snippetId })
+        }
+    }
+
+    fun runCommandSnippet(snippet: CommandSnippet, extraVars: Map<String, String> = emptyMap()) {
+        val st = _uiState.value
+        val mergedVars = buildMap {
+            put("UID", st.latestReport?.uidHex.orEmpty())
+            put("PWD", st.gen4GuiConfig.password4Hex)
+            putAll(extraVars)
+        }
+        val rendered = CliTerminalAndSnippetEngine.renderSnippetTemplate(snippet.cliCommandTemplate, mergedVars)
+        executeTerminalCliCommand(rendered)
+    }
+
+    fun startContinuousTagScanner(deduplicateByUid: Boolean = true) {
+        continuousScannerSession.deduplicateByUid = deduplicateByUid
+        _uiState.update {
+            it.copy(
+                activeMode = ActiveTagMode.CONTINUOUS_TAG_SCANNER,
+                continuousScannedTags = continuousScannerSession.snapshot(),
+                statusBannerZh = "连续标签扫描器已启动（去重=${if (deduplicateByUid) "开启" else "关闭"}），请连续贴卡盘点"
+            )
+        }
+    }
+
+    fun clearContinuousTagScanner() {
+        continuousScannerSession.clear()
+        _uiState.update { it.copy(continuousScannedTags = emptyList(), statusBannerZh = "已清空连续扫描列表") }
+    }
+
+    fun exportContinuousScannerCsv(): String = continuousScannerSession.exportCsv()
+
+    fun extractAndImportKeysFromDump(dump: MifareCardDump, targetGroupName: String = "转储提取_${dump.uidHex}") {
+        viewModelScope.launch(Dispatchers.IO) {
+            val keys = MifareKeyIntelligence.extractUniqueKeysFromDump(dump)
+            if (keys.isEmpty()) {
+                _uiState.update { it.copy(statusBannerZh = "该转储中未检测到可提取的有效扇区密钥") }
+                return@launch
+            }
+            c.database.keyDictionaryDao().insertAll(keys.map { KeyDictionaryEntity(keyHex = it, groupName = targetGroupName) })
+            val cardRec = MifareKeyIntelligence.buildCardHistoryKeyRecord(dump)
+            _uiState.update {
+                it.copy(
+                    cardHistoryKeys = it.cardHistoryKeys + (dump.uidHex.uppercase() to cardRec),
+                    statusBannerZh = "已从转储提取并去重导入 ${keys.size} 把密钥至分组「$targetGroupName」"
+                )
+            }
+        }
+    }
+
+    fun quickConnectExternalReader(record: QuickConnectDeviceRecord? = null) {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.externalReaderHub.quickConnect(record).onSuccess { st ->
+                _uiState.update { it.copy(statusBannerZh = "快速连接成功：${st.deviceName} (${st.firmwareVersion})") }
+            }.onFailure { e ->
+                _uiState.update { it.copy(statusBannerZh = "快速连接失败：${e.message}") }
+            }
+        }
+    }
+
+    // --- Pixl.js / Allmiibo / AmiiboLink 无线文件与模拟控制 ---
+
+    fun refreshPixlStorageAndFolder(folderPath: String = _uiState.value.pixlCurrentDir) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val pixl = c.externalReaderHub.activeDriver as? PixlJsAndAmiiboLinkDriver
+            if (pixl == null) {
+                _uiState.update { it.copy(statusBannerZh = "请先通过蓝牙连接 Pixl.js / Allmiibo 设备") }
+                return@launch
+            }
+            val drives = pixl.listPixlDrives().getOrDefault(emptyList())
+            pixl.listPixlFolder(folderPath).onSuccess { entries ->
+                _uiState.update {
+                    it.copy(
+                        pixlDrives = drives,
+                        pixlCurrentDir = folderPath,
+                        pixlFolderEntries = entries,
+                        statusBannerZh = "Pixl.js 目录 $folderPath 读取成功（共 ${entries.size} 项）"
+                    )
+                }
+            }.onFailure { e ->
+                _uiState.update { it.copy(statusBannerZh = "读取 Pixl.js 目录失败：${e.message}") }
+            }
+        }
+    }
+
+    fun uploadBinToPixlJs(targetPath: String, binBytes: ByteArray, note: String = "") {
+        viewModelScope.launch(Dispatchers.IO) {
+            val pixl = c.externalReaderHub.activeDriver as? PixlJsAndAmiiboLinkDriver
+            if (pixl == null) {
+                _uiState.update { it.copy(statusBannerZh = "请先连接 Pixl.js 设备") }
+                return@launch
+            }
+            val meta = if (note.isNotBlank()) PixlFileMeta(notes = note) else null
+            pixl.uploadPixlFile(targetPath, binBytes, meta).onSuccess { msg ->
+                _uiState.update { it.copy(statusBannerZh = msg) }
+                refreshPixlStorageAndFolder(_uiState.value.pixlCurrentDir)
+            }.onFailure { e ->
+                _uiState.update { it.copy(statusBannerZh = "上传至 Pixl.js 失败：${e.message}") }
+            }
+        }
+    }
+
+    fun setPixlAmiiboLinkMode(mode: AmiiboLinkWorkMode) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val pixl = c.externalReaderHub.activeDriver as? PixlJsAndAmiiboLinkDriver
+            if (pixl == null) {
+                _uiState.update { it.copy(statusBannerZh = "请先连接 Pixl.js / AmiiboLink 设备") }
+                return@launch
+            }
+            pixl.setAmiiboLinkMode(mode).onSuccess { msg ->
+                _uiState.update { it.copy(statusBannerZh = msg) }
+            }.onFailure { e ->
+                _uiState.update { it.copy(statusBannerZh = "切换 AmiiboLink 模式失败：${e.message}") }
+            }
+        }
+    }
+
+    // --- 全量备份 & 部分选择性备份 / 预览 / 增量或覆盖恢复 ---
+
+    private fun currentAuxiliaryVaultItems(): AuxiliaryVaultItems = AuxiliaryVaultItems(
+        customSchemeRules = c.schemeAndMusicEngine.getAllRules(),
+        customReaderProfiles = c.externalReaderHub.userCustomProfiles.value,
+        quickConnectDevices = c.externalReaderHub.quickConnectDevices.value,
+        commandSnippets = _uiState.value.commandSnippets,
+        cardHistoryKeys = _uiState.value.cardHistoryKeys.values.toList()
+    )
+
+    suspend fun exportSelectiveEncryptedVaultBackup(
+        password: String,
+        scope: BackupScopeFilter = BackupScopeFilter.fullAll()
+    ): Result<ByteArray> = withContext(Dispatchers.IO) {
+        c.backupManager.createSelectiveEncryptedBackup(password, scope, currentAuxiliaryVaultItems())
+    }
+
+    suspend fun exportSelectivePlainJsonBackup(
+        scope: BackupScopeFilter = BackupScopeFilter.fullAll()
+    ): Result<String> = withContext(Dispatchers.IO) {
+        c.backupManager.exportSelectivePlainJson(scope, currentAuxiliaryVaultItems())
+    }
+
+    fun previewEncryptedVaultBackup(nfcbakBytes: ByteArray, password: String) {
+        c.backupManager.previewEncryptedBackup(nfcbakBytes, password).onSuccess { manifest ->
+            _uiState.update { it.copy(latestBackupPreview = manifest, statusBannerZh = "备份预览：${manifest.summaryZh}") }
+        }.onFailure { e ->
+            _uiState.update { it.copy(statusBannerZh = "预览备份失败：${e.message}") }
+        }
+    }
+
+    fun importSelectiveEncryptedVaultBackup(
+        encryptedBytes: ByteArray,
+        password: String,
+        modulesToRestore: Set<BackupDataModule>? = null,
+        strategy: RestoreConflictStrategy = RestoreConflictStrategy.MERGE_UPSERT
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(busy = true, statusBannerZh = "正在解密并按所选模块恢复备份...") }
+            c.backupManager.restoreSelectiveEncryptedBackup(
+                nfcbakBytes = encryptedBytes,
+                password = password,
+                modulesToRestore = modulesToRestore,
+                strategy = strategy
+            ).onSuccess { snapshot ->
+                applyRestoredAuxiliaryItems(snapshot, modulesToRestore, strategy)
+                val summary = EncryptedBackupCodec.summarizeSnapshot(snapshot).summaryZh
+                _uiState.update { it.copy(busy = false, statusBannerZh = "部分/全量恢复完成：$summary") }
+            }.onFailure { e ->
+                _uiState.update { it.copy(busy = false, statusBannerZh = "恢复失败：${e.message}") }
+            }
+        }
+    }
+
+    private fun applyRestoredAuxiliaryItems(
+        snapshot: FullVaultSnapshot,
+        modulesToRestore: Set<BackupDataModule>?,
+        strategy: RestoreConflictStrategy
+    ) {
+        val effective = modulesToRestore ?: snapshot.includedModules.toSet()
+        val replace = strategy == RestoreConflictStrategy.REPLACE_SELECTED_MODULES
+
+        if (BackupDataModule.CUSTOM_SCHEME_RULES in effective && snapshot.customSchemeRules.isNotEmpty()) {
+            val rulesJson = Json.encodeToString(snapshot.customSchemeRules)
+            c.schemeAndMusicEngine.loadRulesFromJson(rulesJson)
+            runCatching { c.customSchemeRulesFile.writeText(rulesJson) }
+        }
+        if (BackupDataModule.EXTERNAL_READER_PROFILES in effective) {
+            if (replace) {
+                c.externalReaderHub.userCustomProfiles.value.forEach { c.externalReaderHub.deleteCustomProfile(it.profileId) }
+            }
+            snapshot.customReaderProfiles.forEach { c.externalReaderHub.upsertCustomProfile(it) }
+            if (snapshot.quickConnectDevices.isNotEmpty()) {
+                val mergedQuick = if (replace) snapshot.quickConnectDevices
+                else (snapshot.quickConnectDevices + c.externalReaderHub.quickConnectDevices.value).distinctBy { it.deviceId }
+                c.externalReaderHub.restoreQuickConnectHistory(mergedQuick)
+            }
+        }
+        if (BackupDataModule.COMMAND_SNIPPETS in effective) {
+            _uiState.update { st ->
+                val merged = if (replace) snapshot.commandSnippets
+                else (st.commandSnippets.filterNot { old -> snapshot.commandSnippets.any { it.snippetId == old.snippetId } } + snapshot.commandSnippets)
+                st.copy(commandSnippets = merged)
+            }
+        }
+        if (BackupDataModule.MIFARE_KEYS in effective && snapshot.cardHistoryKeys.isNotEmpty()) {
+            _uiState.update { st ->
+                val incomingMap = snapshot.cardHistoryKeys.associateBy { it.uidHex.uppercase() }
+                st.copy(cardHistoryKeys = if (replace) incomingMap else (st.cardHistoryKeys + incomingMap))
+            }
         }
     }
 

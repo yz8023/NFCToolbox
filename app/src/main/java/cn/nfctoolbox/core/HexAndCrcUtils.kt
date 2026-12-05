@@ -36,6 +36,9 @@ object HexUtils {
         return cleaned.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
     }
 
+    fun cleanHex(input: String): String =
+        input.replace(Regex("[^0-9A-Fa-f]"), "").uppercase()
+
     fun normalizeMacAddress(mac: String): ByteArray {
         val cleaned = mac.replace(Regex("[:\\-\\s]"), "").uppercase()
         require(isValidHex(cleaned, 6)) { "MAC 地址格式错误（应为 6 字节，如 AA:BB:CC:DD:EE:FF）: $mac" }
@@ -182,4 +185,17 @@ object Crc14443 {
     }
 
     fun appendCrcA(data: ByteArray): ByteArray = data + computeCrcA(data)
+
+    /** ISO/IEC 14443-3 Type B CRC_B (初值 0xFFFF，结果取反) */
+    fun computeCrcB(data: ByteArray): ByteArray {
+        var wCrc = 0xFFFF
+        for (b in data) {
+            var bt = (b.toInt() and 0xFF) xor (wCrc and 0xFF)
+            bt = bt xor ((bt shl 4) and 0xFF)
+            wCrc = (wCrc ushr 8) xor (bt shl 8) xor (bt shl 3) xor (bt ushr 4)
+            wCrc = wCrc and 0xFFFF
+        }
+        wCrc = wCrc.inv() and 0xFFFF
+        return byteArrayOf((wCrc and 0xFF).toByte(), ((wCrc ushr 8) and 0xFF).toByte())
+    }
 }

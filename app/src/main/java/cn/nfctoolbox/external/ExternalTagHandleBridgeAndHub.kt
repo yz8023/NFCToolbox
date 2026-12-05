@@ -61,11 +61,13 @@ class ExternalReaderTagHandle(
         override fun connect() { connected = true }
         override fun close() { connected = false }
         override fun transceive(data: ByteArray): ByteArray {
-            // 特殊拦截一代 UID 0x40 / 0x43 后门帧，路由给外接设备硬件寄存器直发！
+            // 特殊拦截一代 UID 0x40 / 0x43 后门 7-bit 短帧，路由给外接设备硬件寄存器直发！
             if (data.size == 1 && (data[0] == 0x40.toByte() || data[0] == 0x43.toByte())) {
                 return if (driver.model.supportsGen1aUidBackdoor) byteArrayOf(0x0A) else error("当前外设不支持 7-bit 帧")
             }
-            return driver.transceiveRaw14a(data, appendCrc = false)
+            // 与 Android 原生 `NfcA.transceive` 语义完全对齐：除 1 字节 7-bit 唤醒帧 (0x26/0x52) 外，自动附加 ISO14443-A CRC_A！
+            val isShort7Bit = data.size == 1 && (data[0].toInt() and 0xFF) in setOf(0x26, 0x52)
+            return driver.transceiveRaw14a(data, appendCrc = !isShort7Bit)
         }
     }
 
@@ -226,14 +228,36 @@ object ExternalHandshakeProber {
         if (!channel.isOpen) channel.open()
 
         val orderedCandidates = when (stage1Guess.protocolFamily) {
+            ExternalProtocolFamily.PIXL_JS_BLE_VFS -> listOf("PIXL_VFS", "CU_BINARY", "PN532_HSU")
             ExternalProtocolFamily.CHAMELEON_ULTRA_BINARY,
-            ExternalProtocolFamily.CHAMELEON_ULTRA_EXTENDED -> listOf("CU_BINARY", "PN532_HSU", "CMINI_ASCII")
+            ExternalProtocolFamily.CHAMELEON_ULTRA_EXTENDED -> listOf("CU_BINARY", "PN532_HSU", "CMINI_ASCII", "PIXL_VFS")
             ExternalProtocolFamily.CHAMELEON_MINI_ASCII -> listOf("CMINI_ASCII", "PN532_HSU", "CU_BINARY")
             else -> listOf("PN532_HSU", "CU_BINARY", "CMINI_ASCII")
         }
 
         for (proto in orderedCandidates) {
             when (proto) {
+                "PIXL_VFS" -> {
+                    val pixlHit = runCatching {
+                        channel.readAvailable(256, 15)
+                        channel.write(PixlProtoCodec.buildFrame(PixlProtoCodec.CMD_GET_VERSION), 350)
+                        val rx = channel.readAvailable(128, 400)
+                        rx.takeIf { it.size >= 6 && (it[0].toInt() and 0xFF) == PixlProtoCodec.CMD_GET_VERSION && (it[1].toInt() and 0xFF) == 0 }
+                    }.getOrNull()
+                    if (pixlHit != null) {
+                        val bb = java.nio.ByteBuffer.wrap(pixlHit, 4, pixlHit.size - 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                        val ver = PixlProtoCodec.readLengthPrefixedUtf8(bb)
+                        val report = ExternalAutoProbeReport(
+                            detectedModel = ExternalReaderModel.PIXL_JS,
+                            transportUsed = channel.transportType,
+                            stage1DescriptorGuess = stage1Guess,
+                            stage2HandshakeVerified = true,
+                            handshakeEvidenceZh = "命中 Pixl.js BLE VFS 协议 (CMD 0x01 -> $ver)",
+                            firmwareBanner = ver
+                        )
+                        return PixlJsAndAmiiboLinkDriver(channel, ExternalReaderModel.PIXL_JS) to report
+                    }
+                }
                 "CU_BINARY" -> {
                     val cuHit = runCatching {
                         channel.readAvailable(256, 15)
@@ -332,6 +356,7 @@ object ExternalHandshakeProber {
         }
 
         val fallbackDriver = when (stage1Guess.protocolFamily) {
+            ExternalProtocolFamily.PIXL_JS_BLE_VFS -> PixlJsAndAmiiboLinkDriver(channel, stage1Guess)
             ExternalProtocolFamily.CHAMELEON_ULTRA_BINARY,
             ExternalProtocolFamily.CHAMELEON_ULTRA_EXTENDED -> ChameleonAndPandaUnifiedDriver(channel, stage1Guess)
             ExternalProtocolFamily.CHAMELEON_MINI_ASCII -> ChameleonClassicAsciiDriver(channel)
@@ -368,6 +393,10 @@ class ExternalReaderHub(private val context: Context) {
 
     private val _userCustomProfiles = MutableStateFlow<List<UserCustomReaderProfile>>(emptyList())
     val userCustomProfiles: StateFlow<List<UserCustomReaderProfile>> = _userCustomProfiles.asStateFlow()
+
+    /** MTools BLE「快速连接 (Quick Connect)」：记住历史成功连接的外设列表（支持置顶与 MAC 直连免重复扫描） */
+    private val _quickConnectDevices = MutableStateFlow<List<QuickConnectDeviceRecord>>(emptyList())
+    val quickConnectDevices: StateFlow<List<QuickConnectDeviceRecord>> = _quickConnectDevices.asStateFlow()
 
     private val _externalTags = MutableSharedFlow<TagHandle>(extraBufferCapacity = 4)
     val externalTags: SharedFlow<TagHandle> = _externalTags.asSharedFlow()
@@ -550,7 +579,11 @@ class ExternalReaderHub(private val context: Context) {
         }
 
         _latestAutoProbeReport.value = probeReport
-        return attachCustomDriver(driver)
+        val statusRes = attachCustomDriver(driver)
+        if (statusRes.isSuccess) {
+            rememberQuickConnectDevice(target, probeReport.detectedModel)
+        }
+        return statusRes
     }
 
     /**
@@ -667,6 +700,7 @@ class ExternalReaderHub(private val context: Context) {
             }
         }
         val mappedModel = when (profile.protocolFamily) {
+            ExternalProtocolFamily.PIXL_JS_BLE_VFS -> ExternalReaderModel.PIXL_JS
             ExternalProtocolFamily.CHAMELEON_ULTRA_EXTENDED -> ExternalReaderModel.PANDA_GEN3_PRO
             ExternalProtocolFamily.CHAMELEON_ULTRA_BINARY -> ExternalReaderModel.CHAMELEON_ULTRA
             ExternalProtocolFamily.CHAMELEON_MINI_ASCII -> ExternalReaderModel.CHAMELEON_CLASSIC
@@ -675,11 +709,65 @@ class ExternalReaderHub(private val context: Context) {
         }
         val drv = instantiateSerialOrBleDriver(channel, mappedModel)
         val st = attachCustomDriver(drv).getOrThrow()
+        rememberQuickConnectDevice(target, mappedModel, profile.profileId)
         st.copy(deviceName = profile.displayName)
+    }
+
+    /** MTools BLE「快速连接」：记住或置顶设备，并支持不经过蓝牙漫长扫描直接按 MAC 地址/最近记录秒连 */
+    fun rememberQuickConnectDevice(
+        device: DiscoveredExternalDevice,
+        confirmedModel: ExternalReaderModel = device.guessedModel,
+        customProfileId: String? = null,
+        pinned: Boolean = false
+    ) {
+        val entry = QuickConnectDeviceRecord(
+            deviceId = device.deviceId,
+            displayName = device.rawName.ifBlank { confirmedModel.displayNameZh },
+            model = confirmedModel,
+            transportType = device.transportType,
+            bluetoothAddress = device.bluetoothAddress,
+            usbVendorId = device.usbVendorId,
+            usbProductId = device.usbProductId,
+            customProfileId = customProfileId,
+            pinned = pinned || _quickConnectDevices.value.firstOrNull { it.deviceId == device.deviceId }?.pinned == true,
+            lastConnectedAtMillis = System.currentTimeMillis()
+        )
+        _quickConnectDevices.value = (listOf(entry) + _quickConnectDevices.value.filterNot { it.deviceId == entry.deviceId })
+            .sortedWith(compareByDescending<QuickConnectDeviceRecord> { it.pinned }.thenByDescending { it.lastConnectedAtMillis })
+            .take(20)
+    }
+
+    fun restoreQuickConnectHistory(records: List<QuickConnectDeviceRecord>) {
+        _quickConnectDevices.value = records
+    }
+
+    /** 一键快速重连最近一次或指定置顶的外接设备（BLE/SPP 直接按保存的 MAC 地址发起连接，0 秒跳过广播扫描！） */
+    fun quickConnect(record: QuickConnectDeviceRecord? = _quickConnectDevices.value.firstOrNull()): Result<ConnectedExternalReaderStatus> = runCatching {
+        val targetRecord = record ?: error("暂无历史快速连接设备记录，请先扫描并连接一次外设")
+        val synthTarget = DiscoveredExternalDevice(
+            deviceId = targetRecord.deviceId,
+            rawName = targetRecord.displayName,
+            guessedModel = targetRecord.model,
+            transportType = targetRecord.transportType,
+            usbVendorId = targetRecord.usbVendorId,
+            usbProductId = targetRecord.usbProductId,
+            bluetoothAddress = targetRecord.bluetoothAddress
+        )
+        val customProfile = targetRecord.customProfileId?.let { id ->
+            _userCustomProfiles.value.firstOrNull { it.profileId == id }
+        }
+        val status = if (customProfile != null) {
+            connectWithCustomProfile(synthTarget, customProfile).getOrThrow()
+        } else {
+            connectDiscoveredDevice(synthTarget, overrideModel = targetRecord.model).getOrThrow()
+        }
+        rememberQuickConnectDevice(synthTarget, targetRecord.model, targetRecord.customProfileId, targetRecord.pinned)
+        status
     }
 
     private fun instantiateSerialOrBleDriver(channel: ExternalByteChannel, model: ExternalReaderModel): ExternalRfReaderDriver =
         when (model.protocolFamily) {
+            ExternalProtocolFamily.PIXL_JS_BLE_VFS -> PixlJsAndAmiiboLinkDriver(channel, model)
             ExternalProtocolFamily.CHAMELEON_ULTRA_BINARY,
             ExternalProtocolFamily.CHAMELEON_ULTRA_EXTENDED -> ChameleonAndPandaUnifiedDriver(channel, model)
             ExternalProtocolFamily.CHAMELEON_MINI_ASCII -> ChameleonClassicAsciiDriver(channel)

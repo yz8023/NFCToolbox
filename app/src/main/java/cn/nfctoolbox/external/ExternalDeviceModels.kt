@@ -149,6 +149,19 @@ enum class ExternalReaderModel(
         supportsAmiiboAutoRotate = true,
         supportsSubGhzRemoteBackup = false,
         capabilitySummaryZh = "基于 nRF52840 的开源双频神器（Nordic UART BLE + USB CDC），支持 8 组独立 HF+LF 双模卡槽（支持加密 M1 全扇区硬件模拟！）、PRNG 漏洞检测、EM410X/HIDProx/Viking 读写与 T5577 烧录"
+    ),
+    PIXL_JS(
+        displayNameZh = "Pixl.js / Allmiibo / AmiiboLink (无线 VFS 文件系统与 NTAG215 模拟器)",
+        protocolFamily = ExternalProtocolFamily.PIXL_JS_BLE_VFS,
+        supportsHf1356Mhz = true,
+        supportsLf125KhzId = false,
+        supportsGen1aUidBackdoor = false,
+        supportsCpuApdu = false,
+        maxHfEmulationSlots = 99,
+        maxLfEmulationSlots = 0,
+        supportsAmiiboAutoRotate = true,
+        supportsSubGhzRemoteBackup = false,
+        capabilitySummaryZh = "基于 nRF52832 (NUS BLE 6E400001) 的开源卡模拟与 Amiibo 无线终端，支持 BLE VFS 磁盘管理 (E:/, I:/ 分片上传下载 .bin、重命名、备注元数据、DFU 升级) 与 AmiiboLink 无线秒刷/自动随机 UID"
     )
 }
 
@@ -160,7 +173,8 @@ enum class ExternalProtocolFamily {
     PANDA_HYBRID_PN532_LF,
     CHAMELEON_MINI_ASCII,
     CHAMELEON_ULTRA_BINARY,
-    CHAMELEON_ULTRA_EXTENDED
+    CHAMELEON_ULTRA_EXTENDED,
+    PIXL_JS_BLE_VFS
 }
 
 @Serializable
@@ -182,6 +196,21 @@ data class DiscoveredExternalDevice(
     val usbProductId: Int? = null,
     val bluetoothAddress: String? = null,
     val rssiDbm: Int? = null
+)
+
+/** MTools BLE「快速连接 (Quick Connect)」历史连接与置顶设备元数据 */
+@Serializable
+data class QuickConnectDeviceRecord(
+    val deviceId: String,
+    val displayName: String,
+    val model: ExternalReaderModel,
+    val transportType: ExternalTransportType,
+    val bluetoothAddress: String? = null,
+    val usbVendorId: Int? = null,
+    val usbProductId: Int? = null,
+    val customProfileId: String? = null,
+    val pinned: Boolean = false,
+    val lastConnectedAtMillis: Long = System.currentTimeMillis()
 )
 
 @Serializable
@@ -288,6 +317,8 @@ object ExternalDeviceAutoClassifier {
     fun guessFromBluetoothName(btName: String?): ExternalReaderModel? {
         val n = btName?.trim()?.lowercase() ?: return null
         return when {
+            "pixl" in n || "allmiibo" in n || "ollmiibo" in n || "amiibolink" in n || "amiiloop" in n || "omllbolink" in n || "wuzplay" in n ->
+                ExternalReaderModel.PIXL_JS
             "chameleonultra" in n || "chameleonlite" in n || n.startsWith("cu-") -> ExternalReaderModel.CHAMELEON_ULTRA
             "chameleonmini" in n || "chameleontiny" in n || "gpmini" in n -> ExternalReaderModel.CHAMELEON_CLASSIC
             // 注意：必须优先匹配 PCR532 Pro / 532Pro / NFC PRO / PM8，防止被下方的 "pcr" + "pro" 误判为熊猫3代Pro！

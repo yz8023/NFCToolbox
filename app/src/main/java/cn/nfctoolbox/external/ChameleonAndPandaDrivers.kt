@@ -30,11 +30,20 @@ object ChameleonUltraCodec {
     const val CMD_SET_SLOT_TAG_NICK = 1007
     const val CMD_GET_SLOT_TAG_NICK = 1008
     const val CMD_SLOT_DATA_CONFIG_SAVE = 1009
+    const val CMD_ENTER_BOOTLOADER = 1010
     const val CMD_GET_DEVICE_CHIP_ID = 1011
+    const val CMD_SAVE_SETTINGS = 1013
+    const val CMD_SET_ANIMATION_MODE = 1015
+    const val CMD_GET_ANIMATION_MODE = 1016
+    const val CMD_GET_GIT_VERSION = 1017
     const val CMD_GET_ACTIVE_SLOT = 1018
     const val CMD_GET_SLOT_INFO = 1019
     const val CMD_GET_ENABLED_SLOTS = 1023
     const val CMD_GET_BATTERY_INFO = 1025
+    const val CMD_GET_BUTTON_PRESS_CONFIG = 1026
+    const val CMD_SET_BUTTON_PRESS_CONFIG = 1027
+    const val CMD_GET_LONG_BUTTON_PRESS_CONFIG = 1028
+    const val CMD_SET_LONG_BUTTON_PRESS_CONFIG = 1029
 
     // 13.56MHz 高频读写指令 (2000..2022)
     const val CMD_HF14A_SCAN = 2000
@@ -542,6 +551,49 @@ class ChameleonAndPandaUnifiedDriver(
     override fun transceiveRawWireBytes(rawWireBytes: ByteArray, timeoutMs: Int): ByteArray {
         channel.write(rawWireBytes, timeoutMs)
         return channel.readAvailable(1024, timeoutMs)
+    }
+
+    // ==================== MTools BLE 高级特性 (按键动作 / 硬件槽昵称 / PRNG 检测 / DFU) ====================
+
+    /** 配置实体按键 A (`0x41`) 或 B (`0x42`) 短按/长按功能：`0`=禁用, `1`=卡槽递增, `2`=卡槽递减, `3`=一键克隆 IC UID */
+    fun setButtonPressAction(buttonChar: Char, isLongPress: Boolean, actionCode: Int): Result<Unit> = runCatching {
+        val btnByte = buttonChar.uppercaseChar().code.toByte()
+        require(btnByte == 0x41.toByte() || btnByte == 0x42.toByte()) { "按键仅支持 'A' 或 'B'" }
+        val cmd = if (isLongPress) ChameleonUltraCodec.CMD_SET_LONG_BUTTON_PRESS_CONFIG else ChameleonUltraCodec.CMD_SET_BUTTON_PRESS_CONFIG
+        val resp = sendCmd(cmd, byteArrayOf(btnByte, (actionCode and 0xFF).toByte()))
+        require(resp.isSuccess) { "设置按键动作失败" }
+        sendCmd(ChameleonUltraCodec.CMD_SAVE_SETTINGS)
+    }
+
+    fun getButtonPressAction(buttonChar: Char, isLongPress: Boolean): Result<Int> = runCatching {
+        val btnByte = buttonChar.uppercaseChar().code.toByte()
+        val cmd = if (isLongPress) ChameleonUltraCodec.CMD_GET_LONG_BUTTON_PRESS_CONFIG else ChameleonUltraCodec.CMD_GET_BUTTON_PRESS_CONFIG
+        val resp = sendCmd(cmd, byteArrayOf(btnByte))
+        require(resp.isSuccess && resp.data.isNotEmpty()) { "读取按键配置失败" }
+        resp.data[0].toInt() and 0xFF
+    }
+
+    /** 写入硬件端持久化的卡槽昵称 (`CMD 1007` + `CMD 1009`) */
+    fun setHardwareSlotNickname(slotIndex1Based: Int, isHf: Boolean, nickname: String): Result<Unit> = runCatching {
+        val slot0 = (slotIndex1Based - 1).coerceIn(0, model.maxHfEmulationSlots - 1)
+        val sense: Byte = if (isHf) 0x02 else 0x01
+        val utf8 = nickname.toByteArray(StandardCharsets.UTF_8).let { if (it.size > 32) it.copyOf(32) else it }
+        val resp = sendCmd(ChameleonUltraCodec.CMD_SET_SLOT_TAG_NICK, byteArrayOf(slot0.toByte(), sense) + utf8)
+        require(resp.isSuccess) { "写入硬件卡槽昵称失败" }
+        sendCmd(ChameleonUltraCodec.CMD_SLOT_DATA_CONFIG_SAVE)
+    }
+
+    /** 检测卡片 M1 PRNG 随机数强度 (`0`=Weak, `1`=Static/Hard, `2`=Unknown) */
+    fun detectMifarePrngType(): Result<Int> = runCatching {
+        setDeviceEmulatorMode(false)
+        val resp = sendCmd(ChameleonUltraCodec.CMD_MF1_DETECT_PRNG)
+        require(resp.isSuccess && resp.data.isNotEmpty()) { "PRNG 类型检测无响应" }
+        resp.data[0].toInt() and 0xFF
+    }
+
+    /** 请求进入 Nordic DFU Bootloader 固件升级模式 (`CMD 1010`) */
+    fun enterBootloaderDfuMode(): Result<Unit> = runCatching {
+        runCatching { channel.write(ChameleonUltraCodec.encodeFrame(ChameleonUltraCodec.CMD_ENTER_BOOTLOADER)) }
     }
 
     private fun sendCmd(cmd: Int, data: ByteArray = ByteArray(0), timeoutMs: Int = 2000): ChameleonUltraCodec.ChameleonFrame {

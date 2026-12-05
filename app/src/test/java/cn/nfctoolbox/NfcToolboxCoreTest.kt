@@ -1114,8 +1114,11 @@ class NfcToolboxCoreTest {
     }
 
     @Test
-    fun `30 test All 10 External Device Models including 532Pro AutoClassifier and Classic Chameleon RevG`() {
-        assertEquals(10, ExternalReaderModel.entries.size)
+    fun `30 test All 11 External Device Models including 532Pro PixlJs AutoClassifier and Classic Chameleon RevG`() {
+        assertEquals(11, ExternalReaderModel.entries.size)
+        assertEquals(ExternalReaderModel.PIXL_JS, ExternalDeviceAutoClassifier.guessFromBluetoothName("Pixl.js"))
+        assertEquals(ExternalReaderModel.PIXL_JS, ExternalDeviceAutoClassifier.guessFromBluetoothName("Allmiibo"))
+        assertEquals(ExternalReaderModel.PIXL_JS, ExternalDeviceAutoClassifier.guessFromBluetoothName("AmiiboLink"))
         assertEquals(ExternalReaderModel.CHAMELEON_ULTRA, ExternalDeviceAutoClassifier.guessFromUsb(0x6868, 0x8686, "ChameleonUltra", 2))
         assertEquals(ExternalReaderModel.PANDA_GEN3_ULTRA, ExternalDeviceAutoClassifier.guessFromBluetoothName("PCR Panda V3.0 Ultra"))
         assertEquals(ExternalReaderModel.PANDA_GEN3_PRO, ExternalDeviceAutoClassifier.guessFromBluetoothName("熊猫3代Pro-BLE"))
@@ -1322,6 +1325,328 @@ class NfcToolboxCoreTest {
         )
         assertEquals(460800, customProfile.serialBaudRate)
         assertEquals(32, customProfile.maxHfSlots)
+    }
+
+    @Test
+    fun `34 test Gen4 GUI Ultimate Magic Card Classic Ultralight DESFire Shadow Block0Writable and Anti-Brick Guards`() {
+        // 0. 验证「0 内置密码」铁律：未填写密码时必须拒绝，绝不私自使用任何硬编码默认密码
+        val emptyReq = Gen4GuiConfigRequest()
+        assertEquals("", emptyReq.password4Hex)
+        val simGen4 = SimulatedGen4MagicTagHandle(initialPassword4Hex = "A1B2C3D4")
+        assertTrue(Gen4UltimateMagicEngine.executeGen4GuiConfig(simGen4, emptyReq).isFailure)
+
+        // 1. 验证高危防变砖拦截：SAK=04 (级联位错误)、ATQA=4000 (PM3 0040 死锁)、SAK=20 无 ATS 均必须被拦截
+        assertTrue(
+            Gen4UltimateMagicEngine.executeGen4GuiConfig(
+                simGen4, emptyReq.copy(password4Hex = "A1B2C3D4", sakHex = "04")
+            ).isFailure
+        )
+        assertTrue(
+            Gen4UltimateMagicEngine.executeGen4GuiConfig(
+                simGen4, emptyReq.copy(password4Hex = "A1B2C3D4", atqaHex = "4000")
+            ).isFailure
+        )
+        assertTrue(
+            Gen4UltimateMagicEngine.executeGen4GuiConfig(
+                simGen4, emptyReq.copy(password4Hex = "A1B2C3D4", mifareFamily = Gen4MifareFamily.DESFIRE, sakHex = "20", atsHex = "")
+            ).isFailure
+        )
+
+        // 2. 验证 Classic 4B 全参数烧录（100% 复现截图字段：Classic + 4B + Shadow ON + SAK 08 + ATQA 0400 + Factory Info + Block0Writable + Blocks 64）
+        val classicReq = Gen4GuiConfigRequest(
+            mifareFamily = Gen4MifareFamily.CLASSIC,
+            uidLength = Gen4UidLength.BYTES_4,
+            shadowMode = Gen4ShadowMode.ON,
+            uidHex = "DEADBEEF",
+            sakHex = "08",
+            atqaHex = "0400",
+            atsHex = "",
+            factoryInfoHex = "1122334455667788",
+            block0Writable = true,
+            password4Hex = "A1B2C3D4",
+            blocksCount = 64
+        )
+        val execClassic = Gen4UltimateMagicEngine.executeGen4GuiConfig(simGen4, classicReq).getOrThrow()
+        assertTrue(execClassic.cliEquivalentCommands.any { it.contains("CFA1B2C3D4CF00") })
+        assertTrue(simGen4.block0DirectWritable)
+
+        val readbackClassic = Gen4UltimateMagicEngine.readGen4Config(simGen4, "A1B2C3D4").getOrThrow()
+        assertEquals(Gen4MifareFamily.CLASSIC, readbackClassic.mifareFamily)
+        assertEquals(Gen4UidLength.BYTES_4, readbackClassic.uidLength)
+        assertEquals(Gen4ShadowMode.ON, readbackClassic.shadowMode)
+        assertEquals("DEADBEEF", readbackClassic.uidHex)
+        assertEquals("08", readbackClassic.sakHex)
+        assertEquals("0400", readbackClassic.atqaWireHex)
+        assertEquals("1122334455667788", readbackClassic.factoryInfoHex)
+        assertEquals(64, readbackClassic.blocksCount)
+
+        // 3. 验证切换为 Ultralight / NTAG215 7B UID 模式（双 BCC 自动计算 + GET_VERSION 烧录）
+        val ulReq = Gen4UltimateMagicEngine.recommendPreset(
+            Gen4GuiConfigRequest(
+                mifareFamily = Gen4MifareFamily.ULTRALIGHT,
+                ultralightSubMode = Gen4UltralightSubMode.NTAG,
+                shadowMode = Gen4ShadowMode.IGNORE,
+                uidHex = "04E10CDA993C80",
+                password4Hex = "A1B2C3D4"
+            )
+        )
+        Gen4UltimateMagicEngine.executeGen4GuiConfig(simGen4, ulReq).getOrThrow()
+        val readbackUl = Gen4UltimateMagicEngine.readGen4Config(simGen4, "A1B2C3D4").getOrThrow()
+        assertEquals(Gen4MifareFamily.ULTRALIGHT, readbackUl.mifareFamily)
+        assertEquals(Gen4UltralightSubMode.NTAG, readbackUl.ultralightSubMode)
+        assertEquals(Gen4ShadowMode.IGNORE, readbackUl.shadowMode)
+        assertEquals("04E10CDA993C80", readbackUl.uidHex)
+        assertEquals("0004040201001103", readbackUl.ulVersion8Hex)
+
+        // 4. 验证修改 Gen4 4B 后门密码 (`CF <old> FE <new>`) 与统一探测
+        Gen4UltimateMagicEngine.changeGen4Password(simGen4, "A1B2C3D4", "55667788").getOrThrow()
+        assertEquals(
+            MagicCardGeneration.GEN4_ULTIMATE_GTU,
+            MagicCardOps.detectMagicCardGeneration(simGen4, emptyList(), optionalGen4Password4Hex = "55667788")
+        )
+    }
+
+    @Test
+    fun `35 test PixlJs BLE VFS chunked upload download metadata and AmiiboLink wireless flash`() {
+        val virtualVfsFiles = mutableMapOf<String, ByteArray>()
+        val virtualVfsMeta = mutableMapOf<String, PixlFileMeta>()
+        var openedPath = ""
+        var openedWriteBuf = java.io.ByteArrayOutputStream()
+
+        val pixlChannel = object : ExternalByteChannel {
+            override var isOpen: Boolean = true
+            override val transportType = ExternalTransportType.BLUETOOTH_BLE_GATT
+            private val rxFrames = ArrayDeque<ByteArray>()
+
+            override fun open() { isOpen = true }
+            override fun close() { isOpen = false }
+            override fun readAvailable(maxBytes: Int, timeoutMs: Int): ByteArray =
+                if (rxFrames.isEmpty()) ByteArray(0) else rxFrames.removeFirst()
+
+            override fun write(data: ByteArray, timeoutMs: Int) {
+                // AmiiboLink 兼容帧应答
+                if (data.size >= 2 && (data[0].toInt() and 0xFF) in setOf(0xA1, 0xA0, 0xAC, 0xAB, 0xDD, 0xBC, 0xCC)) {
+                    rxFrames.addLast(byteArrayOf(0xB2.toByte(), 0xA2.toByte()))
+                    return
+                }
+                val bb = java.nio.ByteBuffer.wrap(data).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                val cmd = bb.get().toInt() and 0xFF
+                bb.get() // status
+                val chunk = bb.short.toInt() and 0xFFFF
+                when (cmd) {
+                    PixlProtoCodec.CMD_GET_VERSION -> {
+                        val payload = PixlProtoCodec.encodeLengthPrefixedUtf8("2.12.0-OLED") +
+                            PixlProtoCodec.encodeLengthPrefixedUtf8("E7:11:22:33:44:55")
+                        rxFrames.addLast(PixlProtoCodec.buildFrame(cmd, 0, 0, payload))
+                    }
+                    PixlProtoCodec.CMD_VFS_GET_DRIVE_LIST -> {
+                        val namePart = PixlProtoCodec.encodeLengthPrefixedUtf8("SPI Flash")
+                        val buf = java.nio.ByteBuffer.allocate(1 + 1 + 1 + namePart.size + 8).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                        buf.put(1) // 1 drive
+                        buf.put(0) // status ok
+                        buf.put('E'.code.toByte())
+                        buf.put(namePart)
+                        buf.putInt(2 * 1024 * 1024)
+                        buf.putInt(128 * 1024)
+                        rxFrames.addLast(PixlProtoCodec.buildFrame(cmd, 0, 0, buf.array()))
+                    }
+                    PixlProtoCodec.CMD_VFS_OPEN_FILE -> {
+                        openedPath = PixlProtoCodec.readLengthPrefixedUtf8(bb)
+                        val mode = bb.get().toInt() and 0xFF
+                        if (mode == PixlProtoCodec.OPEN_MODE_WRITE_CREATE_TRUNC) {
+                            openedWriteBuf = java.io.ByteArrayOutputStream()
+                        }
+                        rxFrames.addLast(PixlProtoCodec.buildFrame(cmd, 0, 0, byteArrayOf(0xA1.toByte())))
+                    }
+                    PixlProtoCodec.CMD_VFS_WRITE_FILE -> {
+                        bb.get() // file_id
+                        val slice = ByteArray(bb.remaining())
+                        bb.get(slice)
+                        openedWriteBuf.write(slice)
+                        rxFrames.addLast(PixlProtoCodec.buildFrame(cmd, 0, chunk))
+                    }
+                    PixlProtoCodec.CMD_VFS_CLOSE_FILE -> {
+                        if (openedWriteBuf.size() > 0) {
+                            virtualVfsFiles[openedPath] = openedWriteBuf.toByteArray()
+                            openedWriteBuf = java.io.ByteArrayOutputStream()
+                        }
+                        rxFrames.addLast(PixlProtoCodec.buildFrame(cmd, 0, 0, byteArrayOf(0xA1.toByte())))
+                    }
+                    PixlProtoCodec.CMD_VFS_READ_FILE -> {
+                        val content = virtualVfsFiles[openedPath] ?: ByteArray(0)
+                        // 模拟服务端按 200B 分片返回并携带 0x8000 续传标志！
+                        var off = 0
+                        var idx = 0
+                        while (off < content.size) {
+                            val len = minOf(200, content.size - off)
+                            val more = (off + len) < content.size
+                            val chField = if (more) (idx or 0x8000) else idx
+                            rxFrames.addLast(PixlProtoCodec.buildFrame(cmd, 0, chField, content.copyOfRange(off, off + len)))
+                            off += len
+                            idx++
+                        }
+                    }
+                    PixlProtoCodec.CMD_VFS_UPDATE_META -> {
+                        val p = PixlProtoCodec.readLengthPrefixedUtf8(bb)
+                        virtualVfsMeta[p] = PixlProtoCodec.decodeMeta(bb)
+                        rxFrames.addLast(PixlProtoCodec.buildFrame(cmd, 0, 0))
+                    }
+                    PixlProtoCodec.CMD_VFS_READ_FOLDER -> {
+                        val out = java.io.ByteArrayOutputStream()
+                        for ((p, bytes) in virtualVfsFiles) {
+                            val fn = p.substringAfterLast('/')
+                            out.write(PixlProtoCodec.encodeLengthPrefixedUtf8(fn))
+                            val sb = java.nio.ByteBuffer.allocate(5).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                            sb.putInt(bytes.size).put(0)
+                            out.write(sb.array())
+                            out.write(PixlProtoCodec.encodeMeta(virtualVfsMeta[p] ?: PixlFileMeta()))
+                        }
+                        rxFrames.addLast(PixlProtoCodec.buildFrame(cmd, 0, 0, out.toByteArray()))
+                    }
+                }
+            }
+        }
+
+        // 1. 验证阶段二自动探测识别 Pixl.js VFS 协议
+        val (probedDriver, probeRep) = ExternalHandshakeProber.probeChannelAndCreateDriver(pixlChannel, ExternalReaderModel.PIXL_JS)
+        assertTrue(probeRep.stage2HandshakeVerified)
+        assertEquals(ExternalReaderModel.PIXL_JS, probedDriver.model)
+
+        val pixl = probedDriver as PixlJsAndAmiiboLinkDriver
+        val status = pixl.initializeAndReadStatus()
+        assertEquals("2.12.0-OLED", status.firmwareVersion)
+
+        // 2. 验证 540 字节 .bin 跨多包 (242B + 242B + 56B) 分片上传 + 备注元数据 + 分片下载 (0x8000 重组) 逐字节一致！
+        val sampleBin540 = ByteArray(540) { (it * 7 + 3).toByte() }
+        pixl.uploadPixlFile(
+            targetPath = "E:/amiibo/link_totk.bin",
+            fileBytes = sampleBin540,
+            optionalMeta = PixlFileMeta(notes = "塞尔达传说·林克", hidden = false, amiiboHeadU32 = 0x01000000L, amiiboTailU32 = 0x04180902L)
+        ).getOrThrow()
+
+        val folderItems = pixl.listPixlFolder("E:/amiibo").getOrThrow()
+        assertEquals(1, folderItems.size)
+        assertEquals("link_totk.bin", folderItems.single().name)
+        assertEquals("塞尔达传说·林克", folderItems.single().meta.notes)
+
+        val downloaded = pixl.downloadPixlFile("E:/amiibo/link_totk.bin").getOrThrow()
+        assertArrayEquals(sampleBin540, downloaded)
+
+        // 3. 验证 AmiiboLink 无线直刷模式与无限刷随机 UID 切换
+        assertTrue(pixl.setAmiiboLinkMode(AmiiboLinkWorkMode.RANDOM_UID_AUTO).isSuccess)
+        assertTrue(pixl.uploadNtag215ViaAmiiboLink(sampleBin540).isSuccess)
+    }
+
+    @Test
+    fun `36 test MTools HEX Calculator Data Syntax Highlighter Terminal CLI Snippets and Dump-to-Keys`() {
+        // 1. HEX 计算器：验证 ISO14443-A CRC (`30 00` -> `02 A8`)、XOR、LRC 及值块自动识别
+        val calc14a = HexAndCrcCalculatorEngine.analyzeHex("3000").getOrThrow()
+        assertEquals("02A8", calc14a.crc16Iso14443ALittleEndianHex)
+        assertEquals("30", calc14a.xor1ByteHex)
+        assertEquals("D0", calc14a.twosComplementLrcHex)
+
+        val vbHex = HexAndCrcCalculatorEngine.buildM1ValueBlockHex(value = 12800, addressByte = 0x05)
+        val calcVb = HexAndCrcCalculatorEngine.analyzeHex(vbHex).getOrThrow()
+        assertTrue(calcVb.decodedValueBlockSummaryZh!!.contains("12800"))
+
+        // 2. 数据高亮引擎：验证 Block 0 正确 BCC vs 错误 BCC 红色告警，以及扇区尾块 4 段语义切分
+        val goodB0 = "01020304040804001122334455667788" // 01^02^03^04 = 04
+        val badB0 = "01020304FF0804001122334455667788"
+        val spansGood = DumpByteSyntaxHighlighter.highlightMifareBlock(0, 0, 4, goodB0)
+        val spansBad = DumpByteSyntaxHighlighter.highlightMifareBlock(0, 0, 4, badB0)
+        assertEquals(DumpByteRole.BCC_VALID, spansGood[1].role)
+        assertEquals(DumpByteRole.BCC_INVALID_ERROR, spansBad[1].role)
+
+        val trailerSpans = DumpByteSyntaxHighlighter.highlightMifareBlock(1, 3, 4, "112233445566FF078069AABBCCDDEEFF")
+        assertEquals(listOf(DumpByteRole.KEY_A, DumpByteRole.ACCESS_BITS_VALID, DumpByteRole.GPB_USER_BYTE, DumpByteRole.KEY_B), trailerSpans.map { it.role })
+
+        // 3. 终端 CLI + 指令片段 `${UID}` / `${PWD}` 变量替换执行
+        val simGen4 = SimulatedGen4MagicTagHandle(initialPassword4Hex = "13572468")
+        val snippet = CommandSnippet(
+            title = "Gen4 读取指定卡片配置",
+            cliCommandTemplate = "gen4 info \${PWD}"
+        )
+        val rendered = CliTerminalAndSnippetEngine.renderSnippetTemplate(snippet.cliCommandTemplate, mapOf("PWD" to "13572468"))
+        val logEntry = CliTerminalAndSnippetEngine.executeCliCommand(rendered, activeTag = simGen4)
+        assertTrue(logEntry.success)
+        assertTrue(logEntry.messageZh.contains("Gen4 配置读取成功"))
+
+        // 4. Dump -> Keys 从转储一键提取去重密钥（0 内置密钥，仅提取用户转储自有密钥）
+        val dump = MifareCardDump(
+            uidHex = "88776655",
+            remark = "公司门禁",
+            cardSizeBytes = 1024,
+            sectors = listOf(
+                MifareSectorData(0, listOf(goodB0, "00".repeat(16), "00".repeat(16), "A1B2C3D4E5F6FF0780691A2B3C4D5E6F"), keyAHex = "A1B2C3D4E5F6", keyBHex = "1A2B3C4D5E6F"),
+                MifareSectorData(1, listOf("00".repeat(16), "00".repeat(16), "00".repeat(16), "A1B2C3D4E5F6FF078069998877665544"), keyAHex = "A1B2C3D4E5F6", keyBHex = "998877665544")
+            )
+        )
+        val extractedKeys = MifareKeyIntelligence.extractUniqueKeysFromDump(dump)
+        assertEquals(listOf("A1B2C3D4E5F6", "1A2B3C4D5E6F", "998877665544"), extractedKeys)
+    }
+
+    @Test
+    fun `37 test Continuous Tag Scanner deduplication hit counter and Selective Partial Vault Backup`() {
+        // 1. 连续标签扫描器去重计数 + CSV 导出
+        val scanner = ContinuousTagScannerSession(deduplicateByUid = true)
+        val inspector = TagInspector()
+        val cardA = SimulatedMifare1KTagHandle(initialUid4 = "A1B2C3D4".hexToByteArray())
+        val cardB = SimulatedNtag215TagHandle()
+        scanner.recordInspectedTag(inspector.inspect(cardA, emptyList()))
+        scanner.recordInspectedTag(inspector.inspect(cardA, emptyList())) // 同一张卡贴第 2 次
+        scanner.recordInspectedTag(inspector.inspect(cardB, emptyList()))
+        val snap = scanner.snapshot()
+        assertEquals(2, snap.size)
+        assertEquals(2, snap.first { it.uidHex == "A1B2C3D4" }.hitCount)
+        assertTrue(scanner.exportCsv().contains("A1B2C3D4"))
+
+        // 2. 部分数据备份 (`BackupScopeFilter`)：按模块勾选 + 按分组/单条 ID 挑拣 + 加密预览清单 + 子集恢复裁剪
+        val fullSource = FullVaultSnapshot(
+            categories = listOf(
+                CardCategoryEntity("HOME", "家庭门禁", "home", 1, false),
+                CardCategoryEntity("WORK", "公司工卡", "work", 2, false)
+            ),
+            readHistory = listOf(
+                ReadHistoryEntity(id = 1, timestampMs = 1000L, uidHex = "11223344", cardTypeZh = "M1", categoryCode = "HOME", remark = "家", fullReportJson = "{}"),
+                ReadHistoryEntity(id = 2, timestampMs = 2000L, uidHex = "55667788", cardTypeZh = "M1", categoryCode = "WORK", remark = "司", fullReportJson = "{}")
+            ),
+            keys = listOf(
+                KeyDictionaryEntity(keyHex = "111122223333", groupName = "家庭组"),
+                KeyDictionaryEntity(keyHex = "444455556666", groupName = "公司组")
+            ),
+            dumps = listOf(
+                MifareDumpEntity(id = 101, title = "家门卡", uidHex = "11223344", cardSizeBytes = 1024, mctContent = "+Sector: 0", categoryCode = "HOME"),
+                MifareDumpEntity(id = 102, title = "办公室卡", uidHex = "55667788", cardSizeBytes = 1024, mctContent = "+Sector: 0", categoryCode = "WORK")
+            ),
+            commandSnippets = listOf(
+                CommandSnippet(snippetId = "s1", title = "读取版本", cliCommandTemplate = "hf 14a raw -s -c 60")
+            )
+        )
+
+        // 仅勾选备份「公司组密钥 + 指定 ID=102 的办公室转储 + 指令片段」，完全排除家庭门禁与读卡历史！
+        val partialScope = BackupScopeFilter(
+            modules = setOf(BackupDataModule.MIFARE_KEYS, BackupDataModule.MIFARE_DUMPS, BackupDataModule.COMMAND_SNIPPETS),
+            onlyKeyGroups = setOf("公司组"),
+            onlyDumpIds = setOf(102L)
+        )
+        val partialSnap = EncryptedBackupCodec.filterSnapshot(fullSource, partialScope)
+        assertTrue(partialSnap.isPartialBackup)
+        assertEquals(0, partialSnap.readHistory.size)
+        assertEquals(listOf("444455556666"), partialSnap.keys.map { it.keyHex })
+        assertEquals(listOf(102L), partialSnap.dumps.map { it.id })
+        assertEquals(1, partialSnap.commandSnippets.size)
+
+        // AES-256-GCM 加密打包 -> 免落盘预览清单 -> 再次二次裁剪仅提取 COMMAND_SNIPPETS
+        val encryptedPartial = EncryptedBackupCodec.encryptVaultToBytes(partialSnap, "VaultPass#2026")
+        val decodedPartial = EncryptedBackupCodec.decryptVaultFromBytes(encryptedPartial, "VaultPass#2026")
+        val manifest = EncryptedBackupCodec.summarizeSnapshot(decodedPartial)
+        assertTrue(manifest.isPartialBackup)
+        assertEquals(1, manifest.moduleItemCounts[BackupDataModule.MIFARE_DUMPS])
+        assertEquals(1, manifest.moduleItemCounts[BackupDataModule.COMMAND_SNIPPETS])
+
+        val snippetsOnly = EncryptedBackupCodec.filterSnapshot(decodedPartial, BackupScopeFilter.modulesOnly(BackupDataModule.COMMAND_SNIPPETS))
+        assertEquals(0, snippetsOnly.dumps.size)
+        assertEquals(1, snippetsOnly.commandSnippets.size)
     }
 }
 

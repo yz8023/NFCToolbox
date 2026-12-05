@@ -374,3 +374,129 @@ class SimulatedNfcVTagHandle(
     override fun ndef(): NdefPort? = null
     override fun ndefFormatable(): NdefFormatablePort? = null
 }
+
+/**
+ * 内存高仿真四代魔术卡 (`Gen4 — Ultimate Magic Card / GTU`)：
+ * 精确实现官方 `0xCF <pwd4>` 全套指令 (`32` Shadow, `34` ATS, `35` ATQA/SAK, `68` UIDLen, `69` ULProto,
+ * `6A` ULSubMode, `6B` MaxBlock, `C6` DumpConfig, `CC` Version, `CD` WriteBlock, `CE` ReadBlock,
+ * `CF` DirectBlock0Write, `FE` ChangePassword) 以及 Ultralight 模式下的 `0x30` 读页与 `0xA2` 写页！
+ */
+class SimulatedGen4MagicTagHandle(
+    initialPassword4Hex: String
+) : TagHandle {
+    var activePassword4Hex: String = HexUtils.cleanHex(initialPassword4Hex)
+        private set
+
+    var ulProtocol: Int = 0x00 // 00=Classic, 01=Ultralight
+    var uidLenCode: Int = 0x00 // 00=4B, 01=7B, 02=10B
+    var shadowMode: Int = 0x00 // 00=OFF, 01=ON, 02=Disabled, 03=Ignore
+    var atsBytes: ByteArray = ByteArray(0)
+    var atqaWire: ByteArray = byteArrayOf(0x04, 0x00)
+    var sakByte: Int = 0x08
+    var ulSubMode: Int = 0x01 // 00=UL_EV1, 01=NTAG, 02=UL_C, 03=UL
+    var maxRwBlock: Int = 0x3F
+    var block0DirectWritable: Boolean = false
+
+    private val blocks16 = Array(256) { idx ->
+        if (idx == 0) "01020304040804001122334455667788".hexToByteArray() else ByteArray(16)
+    }
+    private val ulPages4 = Array(256) { ByteArray(4) }
+
+    override val uid: ByteArray
+        get() = if (ulProtocol == 0x01) {
+            ulPages4[0].copyOfRange(0, 3) + ulPages4[1]
+        } else {
+            val len = when (uidLenCode) { 1 -> 7; 2 -> 10; else -> 4 }
+            blocks16[0].copyOfRange(0, len)
+        }
+
+    override val techNames: List<String> = listOf("NfcA", "MifareClassic")
+    override val hardwareSupportsMifareClassic: Boolean = true
+
+    override fun nfcA(): NfcAPort = object : NfcAPort {
+        private var connected = false
+        override val atqa: ByteArray get() = atqaWire.copyOf()
+        override val sak: Short get() = sakByte.toShort()
+        override var timeoutMs: Int = 500
+        override val isConnected: Boolean get() = connected
+        override fun connect() { connected = true }
+        override fun close() { connected = false }
+
+        override fun transceive(data: ByteArray): ByteArray {
+            if (data.size >= 6 && (data[0].toInt() and 0xFF) == 0xCF) {
+                val suppliedPwd = data.copyOfRange(1, 5).toHexString()
+                check(suppliedPwd.equals(activePassword4Hex, ignoreCase = true)) { "Gen4 密码错误" }
+                val op = data[5].toInt() and 0xFF
+                return when (op) {
+                    0xCC -> "00000002AA".hexToByteArray()
+                    0x32 -> { shadowMode = data[6].toInt() and 0xFF; "9000".hexToByteArray() }
+                    0x34 -> {
+                        val len = (data[6].toInt() and 0xFF).coerceIn(0, 16)
+                        atsBytes = if (len == 0) ByteArray(0) else data.copyOfRange(7, 7 + len)
+                        "9000".hexToByteArray()
+                    }
+                    0x35 -> {
+                        atqaWire = data.copyOfRange(6, 8)
+                        sakByte = data[8].toInt() and 0xFF
+                        "9000".hexToByteArray()
+                    }
+                    0x68 -> { uidLenCode = data[6].toInt() and 0xFF; "9000".hexToByteArray() }
+                    0x69 -> { ulProtocol = data[6].toInt() and 0xFF; "9000".hexToByteArray() }
+                    0x6A -> { ulSubMode = data[6].toInt() and 0xFF; "9000".hexToByteArray() }
+                    0x6B -> { maxRwBlock = data[6].toInt() and 0xFF; "9000FD07".hexToByteArray() }
+                    0xCF -> { block0DirectWritable = (data[6].toInt() and 0xFF) == 0x00; "9000".hexToByteArray() }
+                    0xFE -> {
+                        activePassword4Hex = data.copyOfRange(6, 10).toHexString()
+                        "9000".hexToByteArray()
+                    }
+                    0xCD -> {
+                        val blk = data[6].toInt() and 0xFF
+                        blocks16[blk] = data.copyOfRange(7, 23)
+                        "9000".hexToByteArray()
+                    }
+                    0xCE -> {
+                        val blk = data[6].toInt() and 0xFF
+                        blocks16[blk].copyOf()
+                    }
+                    0xC6 -> {
+                        val cfg = ByteArray(32)
+                        cfg[0] = ulProtocol.toByte()
+                        cfg[1] = uidLenCode.toByte()
+                        val pwdBytes = activePassword4Hex.hexToByteArray()
+                        System.arraycopy(pwdBytes, 0, cfg, 2, 4)
+                        cfg[6] = shadowMode.toByte()
+                        cfg[7] = atsBytes.size.toByte()
+                        System.arraycopy(atsBytes, 0, cfg, 8, atsBytes.size.coerceAtMost(16))
+                        cfg[24] = atqaWire[0]
+                        cfg[25] = atqaWire[1]
+                        cfg[26] = sakByte.toByte()
+                        cfg[27] = ulSubMode.toByte()
+                        cfg[28] = maxRwBlock.toByte()
+                        cfg
+                    }
+                    else -> "9000".hexToByteArray()
+                }
+            }
+            // Ultralight 读 4 页 (0x30) / 写单页 (0xA2)
+            if (data.size == 2 && (data[0].toInt() and 0xFF) == 0x30) {
+                val p = data[1].toInt() and 0xFF
+                return ulPages4[p] + ulPages4[(p + 1) and 0xFF] + ulPages4[(p + 2) and 0xFF] + ulPages4[(p + 3) and 0xFF]
+            }
+            if (data.size == 6 && (data[0].toInt() and 0xFF) == 0xA2) {
+                val p = data[1].toInt() and 0xFF
+                ulPages4[p] = data.copyOfRange(2, 6)
+                return byteArrayOf(0x0A)
+            }
+            return byteArrayOf(0x0A)
+        }
+    }
+
+    override fun nfcB(): NfcBPort? = null
+    override fun nfcF(): NfcFPort? = null
+    override fun nfcV(): NfcVPort? = null
+    override fun isoDep(): IsoDepPort? = null
+    override fun mifareClassic(): MifareClassicPort? = null
+    override fun mifareUltralight(): UltralightPort? = null
+    override fun ndef(): NdefPort? = null
+    override fun ndefFormatable(): NdefFormatablePort? = null
+}

@@ -2,8 +2,8 @@
 
 - **更新时间**：`2026-12-05`
 - **当前阶段**：**底层核心 / 协议 / 外接硬件 / Root 与免 Root 模拟 / 开放扩展架构 100% 完工（待进入最终 UI 设计阶段）**
-- **代码规模**：`49` 个 Kotlin 源文件（`app/src/main` 48 个业务源文件 + `app/src/test` 1 个全链路测试套件），合计 **`15,991+` 行代码**
-- **编译与单测状态**：`Kotlin 2.0.21` + Compose Compiler **0 错误 / 0 警告**，`JUnit 4` **33 组全链路单元测试 `100% PASS (OK 33 tests)`**
+- **代码规模**：`52` 个 Kotlin 源文件（`app/src/main` 51 个业务源文件 + `app/src/test` 1 个全链路测试套件），合计 **`19,689` 行代码**
+- **编译与单测状态**：`Kotlin 2.0.21` + Compose Compiler **0 错误 / 0 警告**，`JUnit 4` **37 组全链路单元测试 `100% PASS (OK 37 tests)`**
 
 ---
 
@@ -62,10 +62,21 @@
 - [x] `PCR532 / 532Pro` 认证失败 `HALT` 自动重选卡恢复 + 一代 UID `0x40/0x43` 硬件寄存器级直写 0 块 + 手机/手环门禁三步法复制引导
 - [x] `OpenHardwareAndSolverBridge`：无上限 `UserCustomReaderProfile` 自定义机组、零封锁原始指令直通、`.mfkey32.log` 导出与用户自备算密引擎桥接
 
-### [x] 7. 本地持久化、12 大卡品智能分类与加密保险箱 (`cn.nfctoolbox.data` / `presentation`)
+### [x] 7. 本地持久化、12 大卡品智能分类与全量/部分选择性加密保险箱 (`cn.nfctoolbox.data` / `presentation`)
 - [x] Room v3 十表本地数据库 + 6 层标准决策树 12 大卡品自动分类器（`CardProductClassifier.STANDARD_RULEBOOK`，附带命中规则 ID 与行业标准依据）
-- [x] `PBKDF2-HMAC-SHA256` + `AES-256-GCM` 本地离线加密备份包（`.nfcbak` v3）导入导出
-- [x] `NfcToolboxViewModel` 全量 `StateFlow<ToolboxUiState>` 与全部读写/模拟/外设/自定义机组/支付宝蓝环/开放算密操作方法 100% 暴露就绪
+- [x] `PBKDF2-HMAC-SHA256` + `AES-256-GCM` 本地离线加密备份包（`.nfcbak` v4）与可移植明文 JSON 双格式导入导出，**全面支持全量备份与「细粒度部分数据备份 / 选择性恢复」**（可按 13 大模块自由勾选，更支持按单个分类、指定密钥分组或指定几张卡片 ID 精准挑拣导出，并支持免导入清单预览、`MERGE_UPSERT` 增量合并与 `REPLACE_SELECTED_MODULES` 按勾选模块覆盖恢复）
+- [x] `NfcToolboxViewModel` 全量 `StateFlow<ToolboxUiState>` 与全部读写/模拟/外设/自定义机组/支付宝蓝环/Gen4/MTools/Pixl.js/选择性备份操作方法 100% 暴露就绪
+
+### [x] 8. MTools BLE 全套工具链 + `Gen4 GUI — Ultimate Magic Card` + `Pixl.js` 蓝牙驱动 (`cn.nfctoolbox.cardops` / `domain` / `external`)
+- [x] **四代魔术卡 `Gen4 — Ultimate Magic Card` (`Gen4UltimateMagicEngine`, `0xCF` GTU 协议)**：100% 对齐 `Classic / Ultralight / DESFire`、`4B / 7B / 10B UID`、`UL EV1 / NTAG / UL-C / UL`、`Shadow (OFF / ON / Ignore / Disabled)`、`UID / SAK / ATQA / ATS / Factory Info / Block 0 Writable / Password / Blocks Count`，内置 `SAK=0x04` 级联陷阱拦截、`ATQA=4000` 失联拦截、`SAK=0x20/0x28` 强制非空 `ATS` 保护、原卡一键提取回填、后门改密 (`CF..FE`) 及跨手机内置 NFC 与全部外接读卡器统一执行（**严守 0 内置密码红线**）
+- [x] **`Pixl.js / Allmiibo / AmiiboLink` 第 11 大预设外接设备驱动 (`PixlJsDriver`)**：完整实现官方 BLE NUS VFS 二进制协议（`0x01` 版本、`0x02` 进入 DFU、`0x10/0x11` 磁盘列表与格式化、`0x12~0x15` 按 242B 批次上传与 `0x8000` 多包重组下载 `.bin`、`0x16~0x1A` 目录树浏览/新建/删除/重命名/备注与隐藏元数据）及 `AmiiboLink` (`A1 B1` 随机无限刷/顺序/读写模式 + `DD AA` 540B 无线快刷)
+- [x] **MTools BLE 专版工作台全家桶 (`MToolsProSuiteEngine`)**：
+  - `HexAndCrcCalculatorEngine`：XOR、8/16/32-bit SUM、2's Complement LRC、CRC-8（标准 / NXP MAD `0x1D` / MAXIM）、CRC-16（`ISO14443-A` / `ISO14443-B` / `CCITT-FALSE` / `MODBUS` / `XMODEM`）、CRC-32、大小端数值/ASCII/UTF-8/二进制位图互转、M1 值块与 Access Bits 即时解码
+  - `DumpByteSyntaxHighlighter`：M1 扇区（Block 0 UID/BCC正误告警/SAK/ATQA/厂商区、尾块 KeyA/控制位合法性告警/GPB/KeyB、值块、MAD、NDEF TLV、双快照字节差异）与 Ultralight/NTAG 页字节级语义染色标注
+  - `CliTerminalAndSnippetEngine`：交互式终端 CLI 解析执行器（`hf 14a raw`、`apdu`、`hf mf rdbl/wrbl`、`hf mfu rdbl/wrbl`、`gen4`、`cu cmd`、`pixl`、`raw`）与 `CLI <-> GUI` 双向同步预览 + 支持 `${UID}`/`${PWD}`/`${KEY}` 变量的指令片段库（`CommandSnippet`）
+  - `ContinuousTagScannerSession`：连续标签扫描盘点器（支持自动去重计数、8H10D/韦根 26/34 自动换算与 CSV/TXT 批量导出）
+  - `MifareKeyIntelligence`：`Dump -> Keys` 从用户自有转储一键提取去重密钥 + 按卡 UID 历史命中密钥记忆（`CardHistoryKeyRecord`，同卡重刷 0 秒优先认证，依旧保持 `0` 内置密钥）
+  - `QuickConnectDeviceRecord` + ChameleonUltra/GP3 高级特性：历史/置顶外设蓝牙 MAC 秒连免扫描、物理 A/B 按键短按/长按功能配置、硬件端卡槽昵称持久化读写、PRNG 检测与 DFU 升级入口
 
 ---
 

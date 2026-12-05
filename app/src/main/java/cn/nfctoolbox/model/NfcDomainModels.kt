@@ -346,6 +346,7 @@ enum class MagicCardGeneration(val labelZh: String) {
     GEN1A_UID_BACKDOOR("一代 UID 魔术卡 (支持 0x40/0x43 后门指令)"),
     GEN2_CUID_DIRECT("二代 CUID / UFUID 魔术卡 (支持普通认证直写 0 扇区 0 块)"),
     GEN3_APDU_MAGIC("三代 Gen3 APDU 改号卡 (支持 90F0CCCC10 指令)"),
+    GEN4_ULTIMATE_GTU("四代 Gen4 Ultimate Magic Card / GTU 全能魔术卡 (支持 0xCF 协议)"),
     STANDARD_LOCKED_M1("标准锁死 M1 原厂/FUID 已封卡 (0 块只读不可改)")
 }
 
