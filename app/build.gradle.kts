@@ -14,8 +14,8 @@ android {
         applicationId = "cn.nfctoolbox"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0-core"
+        versionCode = 2
+        versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -75,6 +75,7 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.material3)
+    implementation(files("libs/material-icons-subset-1.7.5.jar"))
 
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.android)

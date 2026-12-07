@@ -212,6 +212,11 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
     // 中国高频生活预设库与帮助知识库
     val chinaLifestylePresets: List<ChinaQuickPreset> = ChinaLifestyleAndSmartHomeEngine.BUILTIN_CHINA_PRESETS
     val helpKnowledgeArticles: List<HelpArticle> = HelpKnowledgeBase.ARTICLES
+    val userSettings: StateFlow<UserSettings> = c.preferences.settingsFlow.stateIn(
+        viewModelScope,
+        SharingStarted.Lazily,
+        UserSettings()
+    )
 
     private var cachedCopySourceTag: TagHandle? = null
     private var activeTagJob: Job? = null
@@ -2169,6 +2174,249 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
             _uiState.update { st ->
                 val incomingMap = snapshot.cardHistoryKeys.associateBy { it.uidHex.uppercase() }
                 st.copy(cardHistoryKeys = if (replace) incomingMap else (st.cardHistoryKeys + incomingMap))
+            }
+        }
+    }
+
+    // ==================== 12. UI 便捷交互与细粒度数据维护扩展 ====================
+
+    fun updateThemeMode(mode: ThemeMode) {
+        viewModelScope.launch {
+            c.preferences.setThemeMode(mode)
+        }
+    }
+
+    fun updateAppLanguage(lang: AppLanguage) {
+        viewModelScope.launch {
+            c.preferences.setLanguage(lang)
+        }
+    }
+
+    fun deleteReadHistoryItem(id: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.database.readHistoryDao().deleteById(id)
+        }
+    }
+
+    fun clearAllReadHistory() {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.database.readHistoryDao().clearAll()
+            _uiState.update { it.copy(statusBannerZh = "已清空全部读卡历史记录") }
+        }
+    }
+
+    fun deleteWriteTemplate(id: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.database.writeTemplateDao().deleteById(id)
+        }
+    }
+
+    fun deleteSavedKey(keyHex: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.database.keyDictionaryDao().deleteKey(keyHex)
+        }
+    }
+
+    fun clearAllSavedKeys() {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.database.keyDictionaryDao().clearAll()
+            _uiState.update { it.copy(statusBannerZh = "已清空本地用户密钥库") }
+        }
+    }
+
+    fun deleteSavedDump(id: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.database.mifareDumpDao().deleteById(id)
+        }
+    }
+
+    fun loadSavedDumpToWorkbench(entity: MifareDumpEntity) {
+        runCatching { DumpAndKeyCodec.importFromMctText(entity.mctContent) }.onSuccess { parsed ->
+            val staticAudit = RollingCodeAuditor.auditSingleCardDump(parsed)
+            _uiState.update {
+                it.copy(
+                    latestDump = parsed.copy(remark = entity.title),
+                    latestRollingCodeReport = staticAudit,
+                    statusBannerZh = "已载入扇区转储「${entity.title}」(${parsed.uidHex}，${parsed.sectors.size} 扇区)"
+                )
+            }
+        }.onFailure { e ->
+            _uiState.update { it.copy(statusBannerZh = "解析转储失败：${e.message}") }
+        }
+    }
+
+    fun updateCurrentDumpBlock(sectorIndex: Int, blockIndexInSector: Int, newHex32: String) {
+        val cur = _uiState.value.latestDump ?: return
+        val clean = newHex32.replace(Regex("[\\s:\\-]"), "").uppercase()
+        if (clean.length != 32 || !cn.nfctoolbox.core.HexUtils.isValidHex(clean)) {
+            _uiState.update { it.copy(statusBannerZh = "块数据必须为 16 字节（32 位十六进制字符）") }
+            return
+        }
+        if (!_uiState.value.unrestrictedExpertMode) {
+            val secObj = cur.sectors.firstOrNull { it.sectorIndex == sectorIndex }
+            if (secObj != null && blockIndexInSector == secObj.blocks.lastIndex) {
+                val access3 = clean.substring(12, 18).hexToByteArray()
+                if (!AccessBitsCodec.isValidAccessBits(access3)) {
+                    _uiState.update {
+                        it.copy(statusBannerZh = "防锁死保护：尾块 Access Bits 奇偶取反校验非法，已拦截修改（可在设置开启专家无限制模式覆盖）")
+                    }
+                    return
+                }
+            }
+        }
+        val updatedSectors = cur.sectors.map { sec ->
+            if (sec.sectorIndex != sectorIndex) sec
+            else sec.copy(
+                blocks = sec.blocks.mapIndexed { idx, old -> if (idx == blockIndexInSector) clean else old }
+            )
+        }
+        val updatedDump = cur.copy(sectors = updatedSectors)
+        _uiState.update {
+            it.copy(
+                latestDump = updatedDump,
+                statusBannerZh = "已更新内存扇区 $sectorIndex 块 $blockIndexInSector，可点击写回卡片或保存镜像"
+            )
+        }
+    }
+
+    fun saveCurrentDumpToLibrary(title: String) {
+        val cur = _uiState.value.latestDump ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            c.database.mifareDumpDao().upsert(
+                MifareDumpEntity(
+                    title = title.ifBlank { "M1_${cur.uidHex}" },
+                    uidHex = cur.uidHex,
+                    cardSizeBytes = cur.cardSizeBytes,
+                    mctContent = DumpAndKeyCodec.exportToMctText(cur)
+                )
+            )
+            _uiState.update { it.copy(statusBannerZh = "已保存转储至本地镜像库：$title") }
+        }
+    }
+
+    fun deleteSavedWorkflow(workflowId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.database.taskWorkflowDao().deleteById(workflowId)
+        }
+    }
+
+    fun toggleWorkflowEnabled(entity: TaskWorkflowEntity, enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.database.taskWorkflowDao().upsert(entity.copy(enabled = enabled, updatedAtMs = System.currentTimeMillis()))
+        }
+    }
+
+    private val lenientJson = Json { ignoreUnknownKeys = true }
+
+    fun viewReadHistoryReport(entity: ReadHistoryEntity) {
+        runCatching {
+            lenientJson.decodeFromString<TagInspectionReport>(entity.fullReportJson)
+        }.onSuccess { report ->
+            val classEv = CardProductClassifier.classifyInspectedReportDetailed(report)
+            val multiAssessment = c.loadGovernor.assessMultiSectorEmulation(report)
+            val decodedAlipay = AlipayTouchAndRingEngine.inspectExistingAlipayRing(report.ndefRecords)
+            _uiState.update {
+                it.copy(
+                    latestReport = report,
+                    latestReportJson = c.tagInspector.exportReportJson(report),
+                    latestReportSummaryZh = c.tagInspector.formatReportSummaryZh(report),
+                    latestClassificationEvidence = classEv,
+                    latestMultiSectorAssessment = multiAssessment,
+                    latestDecodedAlipayRing = decodedAlipay,
+                    statusBannerZh = "已加载历史卡片详情：${entity.remark.ifBlank { report.cardModelDetailZh }} (${report.uidColonHex})"
+                )
+            }
+        }.onFailure {
+            _uiState.update { it.copy(statusBannerZh = "已选中记录：${entity.cardTypeZh} (${entity.uidHex}) · ${entity.remark}") }
+        }
+    }
+
+    fun sendApduHexOnLatestTag(channel: RawIoChannel, hexCmd: String) {
+        val tag = latestTagRef
+        if (tag == null) {
+            _uiState.update { it.copy(statusBannerZh = "请先贴近一张 NFC 卡片以建立射频句柄，或使用终端 CLI 外设直发") }
+            return
+        }
+        sendRawApdu(tag, channel, hexCmd)
+    }
+
+    fun runApduScriptOnLatestTag(scriptText: String) {
+        val tag = latestTagRef
+        if (tag == null) {
+            _uiState.update { it.copy(statusBannerZh = "请先将 ISO-DEP 智能卡贴紧手机背面感应区后再执行连续脚本") }
+            return
+        }
+        val lines = scriptText.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        runApduScriptInSingleSession(tag, lines)
+    }
+
+    fun clearApduTraceLogs() {
+        c.rawIoEngine.clearLogs()
+    }
+
+    fun clearTerminalLogs() {
+        _uiState.update { it.copy(terminalLogs = emptyList()) }
+    }
+
+    fun createPixlFolder(folderPath: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val pixl = c.externalReaderHub.activeDriver as? PixlJsAndAmiiboLinkDriver ?: return@launch
+            pixl.createPixlFolder(folderPath).onSuccess {
+                _uiState.update { it.copy(statusBannerZh = "已创建 Pixl.js 目录：$folderPath") }
+                refreshPixlStorageAndFolder(_uiState.value.pixlCurrentDir)
+            }.onFailure { e ->
+                _uiState.update { it.copy(statusBannerZh = "创建目录失败：${e.message}") }
+            }
+        }
+    }
+
+    fun deletePixlEntry(fullPath: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val pixl = c.externalReaderHub.activeDriver as? PixlJsAndAmiiboLinkDriver ?: return@launch
+            pixl.removePixlPath(fullPath).onSuccess {
+                _uiState.update { it.copy(statusBannerZh = "已删除 Pixl.js 路径：$fullPath") }
+                refreshPixlStorageAndFolder(_uiState.value.pixlCurrentDir)
+            }.onFailure { e ->
+                _uiState.update { it.copy(statusBannerZh = "删除失败：${e.message}") }
+            }
+        }
+    }
+
+    fun enterPixlDfuUpgradeMode() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val pixl = c.externalReaderHub.activeDriver as? PixlJsAndAmiiboLinkDriver ?: return@launch
+            pixl.enterPixlDfuMode().onSuccess { msg ->
+                _uiState.update { it.copy(statusBannerZh = msg) }
+            }.onFailure { e ->
+                _uiState.update { it.copy(statusBannerZh = "进入 DFU 失败：${e.message}") }
+            }
+        }
+    }
+
+    fun injectLoopbackDemoInspection(records: List<NdefRecordModel>) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val sim = SelfTapLoopbackEngine.buildLoopbackVirtualTag(records)
+            handleDiscoveredTag(sim)
+        }
+    }
+
+    fun importSelectivePlainJsonVaultBackup(
+        rawJson: String,
+        modulesToRestore: Set<BackupDataModule>? = null,
+        strategy: RestoreConflictStrategy = RestoreConflictStrategy.MERGE_UPSERT
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(busy = true, statusBannerZh = "正在解析并按所选模块恢复 JSON 备份...") }
+            c.backupManager.restoreSelectivePlainJson(
+                rawJson = rawJson,
+                modulesToRestore = modulesToRestore,
+                strategy = strategy
+            ).onSuccess { snapshot ->
+                applyRestoredAuxiliaryItems(snapshot, modulesToRestore, strategy)
+                val summary = EncryptedBackupCodec.summarizeSnapshot(snapshot).summaryZh
+                _uiState.update { it.copy(busy = false, statusBannerZh = "JSON 备份恢复完成：$summary") }
+            }.onFailure { e ->
+                _uiState.update { it.copy(busy = false, statusBannerZh = "JSON 恢复失败：${e.message}") }
             }
         }
     }

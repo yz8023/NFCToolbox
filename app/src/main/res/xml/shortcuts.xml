@@ -36,4 +36,16 @@
             <extra android:name="shortcut_target" android:value="XIAOMI_TAP" />
         </intent>
     </shortcut>
+    <shortcut
+        android:shortcutId="quick_alipay"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/shortcut_alipay_short"
+        android:shortcutLongLabel="@string/shortcut_alipay_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="cn.nfctoolbox"
+            android:targetClass="cn.nfctoolbox.presentation.MainActivity">
+            <extra android:name="shortcut_target" android:value="ALIPAY_RING" />
+        </intent>
+    </shortcut>
 </shortcuts>

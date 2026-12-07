@@ -1,6 +1,6 @@
 # NFC 万能工具箱 (NFCToolbox) — Android 全能 NFC 读写 · 协议分析 · 跨硬件生态 · Root 模拟引擎
 
-> **当前工程进度说明**：按照「**先将全部底层能力拉满实现，UI 放在最后来**」与「**0 条内置密钥 + 0 功能封锁（不内置、不参与，但绝不封锁）**」的核心架构铁律，本项目已完成 **100% 核心引擎、协议编解码、跨硬件格式互通、交通/金融全字段只读解析、PixelCardEmulator 同款 Android 15+ 免 Root / Root 四级实时卡片模拟、十大预设外接专业硬件 + 第三方 GP3 全系 + 无上限用户自定义机组全栈驱动（532 / 532Pro / 熊猫🐼青春版 / 熊猫🐼2代 / 熊猫🐼3代Pro + GP3系列 / 熊猫🐼3代Ultra / 654 / 122 / 变色龙经典版 / Chameleon Ultra）、底层任意原始指令码与字节流零封锁直通、侦测日志标准 `.mfkey32.log`/JSON 导出与用户自备算密服务桥接、本机免卡自刷回环测试、支付宝「小蓝环/碰一下」收钱码一键制作与图片离线解码、本机 NFC 芯片识别、M1 多扇区按需读写、6 层标准决策树 12 大卡品智能分类、自动化工作流、本地 AES-256-GCM 加密保险箱及全量 ViewModel 接口暴露**，总计 **49 个 Kotlin 源文件**，并通过独立 `Kotlin 2.0.21` 零错误零警告编译与 **33 组全链路 JUnit 单元测试** 100% 校验通过。下一阶段可直接接入您的 UI 工程。
+> **当前工程进度说明**：本项目已 **100% 完成底层全栈射频协议引擎与正式版 Jetpack Compose + Material 3 多页中文 UI 研发**！严格遵循「**0 条内置密钥 + 0 功能封锁（不内置、不参与，但绝不封锁）**」的核心架构铁律，全库涵盖 **61 个 Kotlin 源文件（26,054 行代码）**：包括全协议读卡鉴伪、跨硬件格式互通、交通/金融全字段只读解析、`PixelCardEmulator` 同款 Android 15+ 免 Root / Root 四级实时卡片模拟、11 大预设外接专业硬件（532 / 532Pro / 熊猫🐼青春版 / 熊猫🐼2代 / 熊猫🐼3代Pro + GP3系列 / 熊猫🐼3代Ultra / 654 / 122 / 变色龙经典版 / Chameleon Ultra / `Pixl.js & Allmiibo`）+ 无上限用户自定义机组、底层任意原始指令码与字节流零封锁直通、侦测日志 `.mfkey32.log`/JSON 导出与自备算密服务桥接、四代魔术卡 `Gen4 (0xCF GTU)` 全量 GUI、本机免卡自刷回环测试、支付宝「小蓝环/碰一碰」专属制作台、6 层标准决策树 12 大卡品拟物化卡包、多条件自动化工作流、13 模块细粒度选择性 `.nfcbak` v4 加密保险箱，并通过 `Kotlin 2.0.21` 零错误零警告编译、**37 组全链路 JUnit 单元测试 `100% PASS`** 与 **`assembleDebug` APK 完整打包校验**。
 
 ---
 
@@ -134,9 +134,10 @@ NFCToolbox/
     │       ├── data/                        # Room v3 十表持久化数据库、6 层标准决策树 12 大卡品智能分类、DataStore、.nfcbak v3 加密备份
     │       ├── domain/                      # 本机免卡自刷回环、支付宝小蓝环/收钱码图片离线解码、音乐唱片与 36+ Scheme、小米/华为碰一碰、条件工作流
     │       ├── root/                        # PixelCardEmulator 同款 Android 15+ 免 Root 双后端 + Magisk/KSU Root 四级模拟、双模 HCE、快捷磁贴与小组件
-    │       └── presentation/                # 100% 业务、自定义机组、原始指令与外部算密桥接全暴露的 NfcToolboxViewModel + MainActivity
+    │       └── presentation/                # NfcToolboxViewModel + MainActivity + ui/ 全量 Compose + Material 3 正式界面
+    │           └── ui/                      # 5 大主导航页 + 9 大专业子工具页（支付宝蓝环、Gen4 GUI、M1 工作台、外设与 Pixl.js、HEX/CRC、终端 CLI、连续盘点、自动化、加密保险箱）
     └── src/test/java/cn/nfctoolbox/
-        └── NfcToolboxCoreTest.kt            # 覆盖零内置密钥校验、GP3/532Pro 硬件协议、开放机组与算密桥接等全部核心能力的 33 组全链路单元测试
+        └── NfcToolboxCoreTest.kt            # 覆盖零内置密钥校验、GP3/532Pro/Pixl.js/Gen4 协议、开放机组与算密桥接等全部核心能力的 37 组全链路单元测试
 ```
 
 ---

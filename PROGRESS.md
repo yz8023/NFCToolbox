@@ -1,9 +1,9 @@
 # NFC 万能工具箱 (NFCToolbox) — 研发进度追踪 (`PROGRESS.md`)
 
-- **更新时间**：`2026-12-05`
-- **当前阶段**：**底层核心 / 协议 / 外接硬件 / Root 与免 Root 模拟 / 开放扩展架构 100% 完工（待进入最终 UI 设计阶段）**
-- **代码规模**：`52` 个 Kotlin 源文件（`app/src/main` 51 个业务源文件 + `app/src/test` 1 个全链路测试套件），合计 **`19,689` 行代码**
-- **编译与单测状态**：`Kotlin 2.0.21` + Compose Compiler **0 错误 / 0 警告**，`JUnit 4` **37 组全链路单元测试 `100% PASS (OK 37 tests)`**
+- **更新时间**：`2026-12-08`
+- **当前阶段**：**阶段八（全量 Jetpack Compose + Material 3 正式 UI 与真机/外设全链路交互）100% 完工**
+- **代码规模**：`61` 个 Kotlin 源文件（`app/src/main` 60 个业务与 Compose UI 源文件 + `app/src/test` 1 个全链路测试套件），合计 **`26,054` 行代码**
+- **编译与单测状态**：`Kotlin 2.0.21` + Compose Compiler **0 错误 / 0 警告**，`JUnit 4` **37 组全链路单元测试 `100% PASS (OK 37 tests)`**，`assembleDebug` **完整可安装 APK 打包通过**，全库通过 **零内置密钥/默认密码** 严格审计
 
 ---
 
@@ -80,12 +80,14 @@
 
 ---
 
-## 三、待办事项 / 下一阶段路线图 (`Roadmap`)
+## 三、阶段八：正式版 Jetpack Compose + Material 3 全量 UI 界面 (`100% Done`)
 
-- [ ] **阶段八（下一阶段）：正式版 Jetpack Compose + Material 3 全量 UI 界面设计与交互实现**
-  - [ ] 首页仪表盘与快捷读卡/实时模拟卡片流视图
-  - [ ] 12 大卡品分类卡包页（门禁/梯控/交通只读详情/音乐唱片/支付宝碰一碰等卡片拟物化展示）
-  - [ ] 支付宝「碰一碰 / 小蓝环」专属制作页（扫码选图 / 粘贴链接 / NFC 贴实体蓝环读取补充 / 四项参数一键复制 / 严格双步写入状态指示）
-  - [ ] M1 扇区工作台（十六进制高亮块编辑器、按需扇区勾选器、密钥库导入管理、滚动码双快照对比视图）
-  - [ ] 外接硬件与自定义机组管理中心（USB/BLE 扫描连接、8/16+ 卡槽可视化管理、侦测日志导出与自定义算密服务配置、原始指令调试台）
-  - [ ] 自动化工作流编排页、本机芯片/Root/免Root权限诊断页与 `.nfcbak` 加密备份设置页
+- [x] **正式版 Jetpack Compose + Material 3 全量 UI 界面设计与交互实现（`cn.nfctoolbox.presentation.ui`）**
+  - [x] **全局导航与实时射频状态顶栏（`NfcToolboxMainApp` + `LiveRfStatusBanner`）**：五大底部核心分区（读卡与模拟 / 12类卡包 / 生态与写卡 / M1与魔术卡 / 外设与系统）+ 九大专业子工具直达栈，支持浅色/深色/跟随系统主题切换、USB OTG 外设热插拔自动跳转与桌面长按快捷方式（立即读卡 / 音乐唱片 / 小米碰一碰 / 支付宝小蓝环）直达路由。
+  - [x] **首页仪表盘与快捷读卡 / 四级实时卡片模拟流视图（`DashboardReadEmulateScreen`）**：支持一键启动 Android 15+ 免 Root（`NfcOemExtension` / `VendorNci`）-> Root `libnfc` -> 标准 HCE 四级实时模拟、外部读卡器 RF 场强感应徽标、双模 HCE 隔空分享与 `00 D6` 虚拟空白靶卡实时抓包器、低频 125kHz ID 卡视图、门禁白卡卡面喷码 <-> 4B 物理 UID 双向反推器、NXP ECDSA / NTAG424 DNA 动态防伪验签及 `encnote` 私密胶囊离线解密。
+  - [x] **12 大卡品拟物化卡包与历史归档页（`WalletCategoriesScreen`）**：按 6 层标准决策树（门禁 / 梯控 / 城市交通只读账单 / 金融闪付脱敏详情 / 支付宝碰一碰 / 音乐黑胶 / 小米妙享 / 华为一碰连 / 游戏与应用 / 智能自动化 / 挪车与社交 / 潮玩与加密胶囊）拟物渐变卡片展示，支持别名备注编辑、6 层分类规则字典查阅、门禁模拟卡槽切换与 JSON/CSV/TXT 报告导出。
+  - [x] **支付宝「碰一碰 / 小蓝环」专属工作台（`AlipayBlueRingScreen`）**：支持相册收款码图片离线多通道解码、粘贴链接提取 `fkx...`、真机 NFC / 外设贴实体小蓝环无损提取商家 `noT%` 专属模板并一键替换收款码、四项核心参数一键复制、严格锁定两步写入顺序守卫（**① `Record[0]` `render.alipay.com` URL -> ② `Record[1]` `com.eg.android.AlipayGphone` AAR**）、写后可选防篡改锁卡策略、本机免卡自刷回环测试与历史记录一键重写。
+  - [x] **生态写卡与全协议 NDEF 编排器（`WriteEcosystemScreen`）**：涵盖碰一碰音乐黑胶唱片墙、36+ 国内主流 App Scheme 直达与热更新、14 项高频生活预设、小米妙享 / 华为一碰连、临时停车挪车贴（含矢量二维码预览）、`AES-256-GCM` 私密胶囊、多记录标准 NDEF 编排器（含实时全系芯片容量预算条）以及防重刷流水线批量写卡器、NTAG21x `ASCII Mirror` 动态镜像与密码保护。
+  - [x] **M1 扇区工作台 & `Gen4 Ultimate Magic Card` 全量 GUI（`MifareAndGen4Screen`）**：支持字节级语法染色十六进制块查看与 16B 单块编辑器（含尾块防锁死守卫）、多扇区按需勾选读写、Flipper `.nfc` / PM3 `.json` / `.mct` / `.eml` 互导、零内置密钥的用户密钥仓管理与 `Dump -> Keys` 一键提密、手机温控与并发线程调度器、滚动码刷前刷后双快照防刷死审计、M1 值块充扣、一代/CUID/UFUID/Gen3 改号，以及四代魔术卡 `Gen4 (0xCF GTU)` 全参数可视化配置面板。
+  - [x] **外接专业硬件与开放算密/原始指令中心（`ExternalHardwareScreen`）**：覆盖 11 大预设机型（532 / 532Pro / 熊猫全系 / GP3 全系 / 654 / ACR122U / 变色龙经典版 & Ultra / `Pixl.js & Allmiibo`）+ 无上限 `UserCustomReaderProfile` 自定义机组、USB OTG 与 BLE 扫描及历史 MAC 秒连、8~16 硬件卡槽切换与上传、125kHz 低频扫描与 T5577 写卡、`Pixl.js` 蓝牙闪存目录树浏览器与 `.bin` 上传、`AmiiboLink` 切卡模式、`.mfkey32.log` 侦测日志导出与自备算密 HTTP/文本回填桥接、零封锁原始指令与字节流调试台。
+  - [x] **MTools 专版子工具、自动化编排、芯片诊断与选择性加密保险箱（`MToolsWorkflowDiagAndVaultScreens`）**：涵盖全维 HEX/CRC/AccessBits/值块计算器、交互式终端 CLI 与连续射频会话 APDU 脚本台、连续门禁盘点扫描器（CSV 一键导出）、多条件自动化工作流编排中心、本机 NFC 芯片/Root/`PixelCardEmulator` 免 Root Shizuku 授权诊断页，以及 13 大数据模块细粒度勾选的 `.nfcbak` v4 离线加密备份与恢复中心。

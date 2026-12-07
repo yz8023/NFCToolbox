@@ -9,5 +9,7 @@
     <string name="shortcut_vinyl_long">制作碰一碰音乐唱片卡</string>
     <string name="shortcut_xiaomi_short">小米碰一碰</string>
     <string name="shortcut_xiaomi_long">写入小米设备碰一碰投屏</string>
+    <string name="shortcut_alipay_short">支付宝小蓝环</string>
+    <string name="shortcut_alipay_long">制作支付宝碰一碰收款小蓝环</string>
     <string name="legal_notice">合规声明：本工具仅用于您本人拥有合法所有权或已获明确授权的 NFC 卡片研究、备份与日常快捷指令，请勿用于未经授权的门禁、考勤或储值卡复制。所有卡片数据 100% 本地存储，绝不联网上传。</string>
 </resources>

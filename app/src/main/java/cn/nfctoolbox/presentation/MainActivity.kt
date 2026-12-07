@@ -1,53 +1,55 @@
 package cn.nfctoolbox.presentation
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.hardware.usb.UsbManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import cn.nfctoolbox.NfcToolboxApp
+import cn.nfctoolbox.presentation.ui.MainNavTab
+import cn.nfctoolbox.presentation.ui.NfcToolboxMainApp
+import cn.nfctoolbox.presentation.ui.SubToolRoute
 
 /**
- * 阶段一最小宿主 Activity：
- * 已完整接管 NFC ReaderMode/ForegroundDispatch 生命周期、桌面快捷方式参数路由以及任务编排 Scheme 触发；
- * 正式多页中文 UI 将在下一阶段直接接入 NfcToolboxViewModel。
+ * 宿主 Activity：
+ * - 完整接管 Android NFC ReaderMode / ForegroundDispatch 与 Android 15+ 免 Root 前台射频生命周期；
+ * - 接管 USB OTG 读卡器热插拔自动握手、桌面长按快捷方式直达路由与 `nfctoolbox://task/...` 自动化编排触发；
+ * - 承载 Jetpack Compose + Material 3 全量中文正式界面（`NfcToolboxMainApp`）。
  */
 class MainActivity : ComponentActivity() {
 
     private val appContainer by lazy { (application as NfcToolboxApp).container }
     private val viewModel: NfcToolboxViewModel by viewModels { NfcToolboxViewModel.Factory(appContainer) }
 
+    private var requestedInitialTab by mutableStateOf(MainNavTab.DASHBOARD_READ)
+    private var requestedInitialSubRoute by mutableStateOf<SubToolRoute?>(null)
+
+    private val blePermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { /* 蓝牙外设扫描权限结果由 ExternalHardwareScreen / ViewModel 按需感知 */ }
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        requestOptionalBlePermissionsIfNeeded()
         handleIncomingIntent(intent)
 
         setContent {
-            MaterialTheme {
-                val state by viewModel.uiState.collectAsState()
-                val hw by viewModel.hardwareStatus.collectAsState()
-                val root by viewModel.rootState.collectAsState()
-
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    Column(modifier = Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(text = "NFC 万能工具箱（核心引擎已就绪，待接入正式 UI）", style = MaterialTheme.typography.titleLarge)
-                        Text(text = "NFC 硬件：${if (hw.hasNfcHardware) "支持 (开关=${hw.isNfcEnabled})" else "当前设备无 NFC"}")
-                        Text(text = "Root 环境：${root.descriptionZh}")
-                        Text(text = "当前状态：${state.statusBannerZh}")
-                        if (state.latestReportSummaryZh.isNotBlank()) {
-                            Text(text = state.latestReportSummaryZh, style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
-            }
+            NfcToolboxMainApp(
+                viewModel = viewModel,
+                initialTab = requestedInitialTab,
+                initialSubRoute = requestedInitialSubRoute
+            )
         }
     }
 
@@ -65,29 +67,60 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleIncomingIntent(intent)
+    }
+
+    private fun requestOptionalBlePermissionsIfNeeded() {
+        val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            arrayOf(
+                Manifest.permission.BLUETOOTH_SCAN,
+                Manifest.permission.BLUETOOTH_CONNECT
+            )
+        } else {
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+        val missing = perms.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            blePermissionLauncher.launch(missing.toTypedArray())
+        }
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
         if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) {
-            // 插上 OTG 读卡器时自动完成枚举、权限请求与双阶段协议握手连接！
+            // 插上 OTG 读卡器时自动完成枚举、权限请求与双阶段协议握手连接
             viewModel.autoDetectAndConnectExternalReader(scanBleIfNoneAttached = false)
+            requestedInitialTab = MainNavTab.HARDWARE_VAULT
+            requestedInitialSubRoute = null
         }
         appContainer.nfcController.onNewIntent(intent)
 
-        // F10 桌面快捷方式直达路由
+        // F10 桌面长按快捷方式直达路由
         intent.getStringExtra("shortcut_target")?.let { target ->
             when (target) {
-                "READ_INSPECT" -> viewModel.switchMode(ActiveTagMode.READ_INSPECT)
-                "MUSIC_VINYL", "XIAOMI_TAP" -> viewModel.switchMode(ActiveTagMode.WRITE_SINGLE_NDEF)
+                "READ_INSPECT" -> {
+                    viewModel.switchMode(ActiveTagMode.READ_INSPECT)
+                    requestedInitialTab = MainNavTab.DASHBOARD_READ
+                    requestedInitialSubRoute = null
+                }
+                "MUSIC_VINYL", "XIAOMI_TAP" -> {
+                    requestedInitialTab = MainNavTab.WRITE_ECOSYSTEM
+                    requestedInitialSubRoute = null
+                }
+                "ALIPAY_RING" -> {
+                    requestedInitialSubRoute = SubToolRoute.ALIPAY_BLUE_RING
+                }
             }
         }
 
-        // F11 碰卡自动执行任务编排 nfctoolbox://task/{workflowId}
+        // F11 碰卡自动执行任务编排 nfctoolbox://task/{workflowId} 或 ?id={workflowId}
         val dataUri = intent.data
         if (dataUri != null && dataUri.scheme == "nfctoolbox" && dataUri.host == "task") {
-            val wfId = dataUri.lastPathSegment
+            val wfId = dataUri.lastPathSegment?.takeIf { it.isNotBlank() }
+                ?: dataUri.getQueryParameter("id")
             if (!wfId.isNullOrBlank()) {
                 viewModel.executeSavedWorkflowIfTriggered(this, wfId)
             }

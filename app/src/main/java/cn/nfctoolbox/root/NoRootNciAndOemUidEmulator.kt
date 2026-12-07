@@ -73,7 +73,7 @@ object RawNciProtocolCodec {
         }
     }
 
-    /** 构造 NCI CORE_SET_CONFIG (OID=0x02) 负载：[ParamCount][ID][Len][Value...]... */
+    /* 构造 NCI CORE_SET_CONFIG (OID=0x02) 负载：[ParamCount][ID][Len][Value...]... */
     fun encodeCoreSetConfigPayload(params: List<Pair<Int, ByteArray>>): ByteArray {
         val out = ByteArrayOutputStream()
         out.write(params.size and 0xFF)
@@ -85,7 +85,7 @@ object RawNciProtocolCodec {
         return out.toByteArray()
     }
 
-    /** 解析 NCI CORE_GET_CONFIG (OID=0x03) 响应：[Status][ParamCount][ID][Len][Value...]... */
+    /* 解析 NCI CORE_GET_CONFIG (OID=0x03) 响应：[Status][ParamCount][ID][Len][Value...]... */
     fun decodeCoreGetConfigResponse(response: ByteArray): Result<Map<Int, ByteArray>> = runCatching {
         require(response.size >= 2) { "NCI CORE_GET_CONFIG 响应过短" }
         val status = response[0].toInt() and 0xFF
