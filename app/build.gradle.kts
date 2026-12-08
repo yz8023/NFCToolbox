@@ -20,8 +20,26 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        create("releaseSign") {
+            val ksFile = rootProject.file("local-release.jks")
+            if (ksFile.exists()) {
+                storeFile = ksFile
+                storePassword = System.getenv("RELEASE_STORE_PWD") ?: "nfctoolbox_local_sign"
+                keyAlias = System.getenv("RELEASE_KEY_ALIAS") ?: "nfctoolbox"
+                keyPassword = System.getenv("RELEASE_KEY_PWD") ?: "nfctoolbox_local_sign"
+            }
+        }
+    }
+
     buildTypes {
         release {
+            val ksFile = rootProject.file("local-release.jks")
+            signingConfig = if (ksFile.exists()) {
+                signingConfigs.getByName("releaseSign")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
