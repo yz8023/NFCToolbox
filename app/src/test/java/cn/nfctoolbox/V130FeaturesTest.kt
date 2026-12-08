@@ -201,4 +201,44 @@ class V130FeaturesTest {
         assertEquals("com.netease.cloudmusic", neteaseArtist!!.matchedRule.packageName)
         assertEquals("orpheus://artist/6452", neteaseArtist.generatedSchemeUri)
     }
+
+    @Test
+    fun `polymorphic kotlinx serialization of all NdefRecordModel variants including ExternalType succeeds without discriminator conflict`() {
+        val json = kotlinx.serialization.json.Json {
+            prettyPrint = true
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
+        val allVariants: List<NdefRecordModel> = listOf(
+            NdefRecordModel.PlainText("测试文本"),
+            NdefRecordModel.Url("https://qr.alipay.com/fkx123"),
+            NdefRecordModel.AppLaunch("com.eg.android.AlipayGphone", fallbackDownloadUrl = "https://www.alipay.com"),
+            NdefRecordModel.ExternalType(domain = "xiaomi.com", type = "miconnect", payloadHexOrUtf8 = "4D49020101", isHex = true),
+            NdefRecordModel.MimeMedia(mimeType = "application/vnd.wfa.wsc", payloadHexOrUtf8 = "100E", isHex = true),
+            NdefRecordModel.Empty
+        )
+
+        val encoded = json.encodeToString(
+            kotlinx.serialization.builtins.ListSerializer(NdefRecordModel.serializer()),
+            allVariants
+        )
+        assertTrue(encoded.contains("\"externalType\""))
+
+        val decoded = json.decodeFromString(
+            kotlinx.serialization.builtins.ListSerializer(NdefRecordModel.serializer()),
+            encoded
+        )
+        assertEquals(allVariants.size, decoded.size)
+        val restoredExt = decoded[3] as NdefRecordModel.ExternalType
+        assertEquals("xiaomi.com", restoredExt.domain)
+        assertEquals("miconnect", restoredExt.type)
+    }
+
+    @Test
+    fun `room AppDatabase_Impl schema metadata matches EmulationCardSlotEntity v4 columns and default values`() {
+        val implSource = java.io.File("src/main/java/cn/nfctoolbox/data/AppDatabase_Impl.java").readText()
+        assertTrue(implSource.contains("RoomOpenHelper.Delegate(4)"))
+        assertTrue(implSource.contains("_columnsEmulationCardSlots.put(\"fullReportJson\", new TableInfo.Column(\"fullReportJson\", \"TEXT\", true, 0, \"''\", TableInfo.CREATED_FROM_ENTITY))"))
+        assertTrue(implSource.contains("_columnsEmulationCardSlots.put(\"ndefRecordsJson\", new TableInfo.Column(\"ndefRecordsJson\", \"TEXT\", true, 0, \"''\", TableInfo.CREATED_FROM_ENTITY))"))
+    }
 }

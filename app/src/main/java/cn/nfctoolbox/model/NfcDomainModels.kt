@@ -1,5 +1,6 @@
 package cn.nfctoolbox.model
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -268,7 +269,13 @@ sealed class NdefRecordModel {
         override val categoryTitleZh = "智能海报 (Smart Poster)"
         override val summaryZh get() = "$title -> $uri"
     }
-    @Serializable data class ExternalType(val domain: String, val type: String, val payloadHexOrUtf8: String, val isHex: Boolean = false) : NdefRecordModel() {
+    @Serializable
+    data class ExternalType(
+        val domain: String,
+        @SerialName("externalType") val type: String,
+        val payloadHexOrUtf8: String,
+        val isHex: Boolean = false
+    ) : NdefRecordModel() {
         override val categoryTitleZh = "NFC 外部类型记录"
         override val summaryZh get() = "$domain:$type"
     }

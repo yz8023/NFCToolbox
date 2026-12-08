@@ -439,8 +439,19 @@ abstract class AppDatabase : RoomDatabase() {
 
         private val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE emulation_card_slots ADD COLUMN fullReportJson TEXT NOT NULL DEFAULT ''")
-                db.execSQL("ALTER TABLE emulation_card_slots ADD COLUMN ndefRecordsJson TEXT NOT NULL DEFAULT ''")
+                val existingCols = mutableSetOf<String>()
+                db.query("PRAGMA table_info(`emulation_card_slots`)").use { cursor ->
+                    val nameIdx = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIdx >= 0) existingCols += cursor.getString(nameIdx)
+                    }
+                }
+                if ("fullReportJson" !in existingCols) {
+                    db.execSQL("ALTER TABLE emulation_card_slots ADD COLUMN fullReportJson TEXT NOT NULL DEFAULT ''")
+                }
+                if ("ndefRecordsJson" !in existingCols) {
+                    db.execSQL("ALTER TABLE emulation_card_slots ADD COLUMN ndefRecordsJson TEXT NOT NULL DEFAULT ''")
+                }
             }
         }
 

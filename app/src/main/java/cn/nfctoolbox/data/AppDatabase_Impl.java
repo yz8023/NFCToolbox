@@ -60,7 +60,7 @@ public final class AppDatabase_Impl extends AppDatabase {
         db.execSQL("CREATE TABLE IF NOT EXISTS `key_dictionary` (`keyHex` TEXT NOT NULL, `groupName` TEXT NOT NULL, `addedAtMs` INTEGER NOT NULL, PRIMARY KEY(`keyHex`))");
         db.execSQL("CREATE TABLE IF NOT EXISTS `mifare_dumps` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `title` TEXT NOT NULL, `uidHex` TEXT NOT NULL, `categoryCode` TEXT NOT NULL, `cardSizeBytes` INTEGER NOT NULL, `mctContent` TEXT NOT NULL, `createdAtMs` INTEGER NOT NULL)");
         db.execSQL("CREATE TABLE IF NOT EXISTS `task_workflows` (`workflowId` TEXT NOT NULL, `title` TEXT NOT NULL, `stepsJson` TEXT NOT NULL, `enabled` INTEGER NOT NULL, `updatedAtMs` INTEGER NOT NULL, PRIMARY KEY(`workflowId`))");
-        db.execSQL("CREATE TABLE IF NOT EXISTS `emulation_card_slots` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `slotName` TEXT NOT NULL, `uidHex` TEXT NOT NULL, `categoryCode` TEXT NOT NULL, `sakByte` INTEGER NOT NULL, `hceNdefHex` TEXT NOT NULL, `fullReportJson` TEXT NOT NULL, `ndefRecordsJson` TEXT NOT NULL, `isActive` INTEGER NOT NULL, `createdAtMs` INTEGER NOT NULL)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS `emulation_card_slots` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `slotName` TEXT NOT NULL, `uidHex` TEXT NOT NULL, `categoryCode` TEXT NOT NULL, `sakByte` INTEGER NOT NULL, `hceNdefHex` TEXT NOT NULL, `fullReportJson` TEXT NOT NULL DEFAULT '', `ndefRecordsJson` TEXT NOT NULL DEFAULT '', `isActive` INTEGER NOT NULL, `createdAtMs` INTEGER NOT NULL)");
         db.execSQL("CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)");
         db.execSQL("INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '00278adf2cc1c88819b95957b15520b4')");
       }
@@ -264,13 +264,15 @@ public final class AppDatabase_Impl extends AppDatabase {
                   + " Expected:\n" + _infoTaskWorkflows + "\n"
                   + " Found:\n" + _existingTaskWorkflows);
         }
-        final HashMap<String, TableInfo.Column> _columnsEmulationCardSlots = new HashMap<String, TableInfo.Column>(8);
+        final HashMap<String, TableInfo.Column> _columnsEmulationCardSlots = new HashMap<String, TableInfo.Column>(10);
         _columnsEmulationCardSlots.put("id", new TableInfo.Column("id", "INTEGER", true, 1, null, TableInfo.CREATED_FROM_ENTITY));
         _columnsEmulationCardSlots.put("slotName", new TableInfo.Column("slotName", "TEXT", true, 0, null, TableInfo.CREATED_FROM_ENTITY));
         _columnsEmulationCardSlots.put("uidHex", new TableInfo.Column("uidHex", "TEXT", true, 0, null, TableInfo.CREATED_FROM_ENTITY));
         _columnsEmulationCardSlots.put("categoryCode", new TableInfo.Column("categoryCode", "TEXT", true, 0, null, TableInfo.CREATED_FROM_ENTITY));
         _columnsEmulationCardSlots.put("sakByte", new TableInfo.Column("sakByte", "INTEGER", true, 0, null, TableInfo.CREATED_FROM_ENTITY));
         _columnsEmulationCardSlots.put("hceNdefHex", new TableInfo.Column("hceNdefHex", "TEXT", true, 0, null, TableInfo.CREATED_FROM_ENTITY));
+        _columnsEmulationCardSlots.put("fullReportJson", new TableInfo.Column("fullReportJson", "TEXT", true, 0, "''", TableInfo.CREATED_FROM_ENTITY));
+        _columnsEmulationCardSlots.put("ndefRecordsJson", new TableInfo.Column("ndefRecordsJson", "TEXT", true, 0, "''", TableInfo.CREATED_FROM_ENTITY));
         _columnsEmulationCardSlots.put("isActive", new TableInfo.Column("isActive", "INTEGER", true, 0, null, TableInfo.CREATED_FROM_ENTITY));
         _columnsEmulationCardSlots.put("createdAtMs", new TableInfo.Column("createdAtMs", "INTEGER", true, 0, null, TableInfo.CREATED_FROM_ENTITY));
         final HashSet<TableInfo.ForeignKey> _foreignKeysEmulationCardSlots = new HashSet<TableInfo.ForeignKey>(0);
@@ -284,7 +286,7 @@ public final class AppDatabase_Impl extends AppDatabase {
         }
         return new RoomOpenHelper.ValidationResult(true, null);
       }
-    }, "00278adf2cc1c88819b95957b15520b3", "1457bdb9a2d505e8712d44e752c29e3c");
+    }, "00278adf2cc1c88819b95957b15520b4", "1457bdb9a2d505e8712d44e752c29e3d");
     final SupportSQLiteOpenHelper.Configuration _sqliteConfig = SupportSQLiteOpenHelper.Configuration.builder(config.context).name(config.name).callback(_openCallback).build();
     final SupportSQLiteOpenHelper _helper = config.sqliteOpenHelperFactory.create(_sqliteConfig);
     return _helper;

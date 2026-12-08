@@ -45,9 +45,10 @@ jobs:
 
       - name: Rename APKs with Version
         run: |
+          VER=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
           mkdir -p dist-apk
-          cp app/build/outputs/apk/release/app-release.apk dist-apk/NFCToolbox-v1.1.0-release.apk
-          cp app/build/outputs/apk/debug/app-debug.apk dist-apk/NFCToolbox-v1.1.0-debug.apk
+          cp app/build/outputs/apk/release/app-release.apk "dist-apk/NFCToolbox-v${VER}-release.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "dist-apk/NFCToolbox-v${VER}-debug.apk"
           sha256sum dist-apk/*.apk > dist-apk/SHA256SUMS.txt
 
       - name: Upload APK Artifacts
