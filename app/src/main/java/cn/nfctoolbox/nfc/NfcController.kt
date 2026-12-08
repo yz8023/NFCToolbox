@@ -2,18 +2,22 @@ package cn.nfctoolbox.nfc
 
 import android.app.Activity
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.nfc.NfcAdapter
 import android.nfc.Tag
+import android.nfc.cardemulation.CardEmulation
 import android.os.Build
 import android.os.Bundle
+import cn.nfctoolbox.root.CardEmulationHceService
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import java.lang.ref.WeakReference
 
 data class NfcHardwareStatus(
     val hasNfcHardware: Boolean,
@@ -36,8 +40,18 @@ class NfcController(private val appContext: Context) {
     )
     val discoveredTags: SharedFlow<TagHandle> = _discoveredTags
 
+    private val _readerPausedForEmulation = MutableStateFlow(false)
+    /**
+     * 真机关键机制：当开启对外「标签仿真」（HCE / UID 模拟）时，必须暂停前台 `enableReaderMode`，
+     * 否则手机射频控制器持续处于主动发场轮询状态，无法切入被动卡模拟监听 (RF Listen Mode)！
+     */
+    val readerPausedForEmulation: StateFlow<Boolean> = _readerPausedForEmulation
+
     @Volatile
     var skipSystemNdefCheck: Boolean = false
+
+    @Volatile
+    private var foregroundActivityRef: WeakReference<Activity>? = null
 
     fun refreshHardwareStatus(): NfcHardwareStatus {
         val status = probeHardwareStatus()
@@ -62,10 +76,42 @@ class NfcController(private val appContext: Context) {
         )
     }
 
+    /**
+     * 动态切换前台「标签仿真 (RF Listen Mode)」与「读卡轮询 (Reader Mode)」：
+     * - `emulating = true`：立即关闭 `ReaderMode` / `ForegroundDispatch`，并通过 `CardEmulation.setPreferredService` 将本应用 HCE 设为前台最高优先路由；
+     * - `emulating = false`：解除 `preferredService` 锁定并立即恢复前台读卡模式。
+     */
+    fun setTagEmulationListenMode(emulating: Boolean) {
+        _readerPausedForEmulation.value = emulating
+        val act = foregroundActivityRef?.get() ?: return
+        act.runOnUiThread {
+            if (!act.isFinishing && !act.isDestroyed) {
+                applyActivityNfcMode(act)
+            }
+        }
+    }
+
     fun enableInActivity(activity: Activity) {
+        foregroundActivityRef = WeakReference(activity)
+        applyActivityNfcMode(activity)
+    }
+
+    private fun applyActivityNfcMode(activity: Activity) {
         refreshHardwareStatus()
         val nfcAdapter = adapter ?: return
         if (!nfcAdapter.isEnabled) return
+
+        val hceComponent = ComponentName(activity, CardEmulationHceService::class.java)
+        val cardEmulation = runCatching { CardEmulation.getInstance(nfcAdapter) }.getOrNull()
+
+        if (_readerPausedForEmulation.value) {
+            runCatching { nfcAdapter.disableReaderMode(activity) }
+            runCatching { nfcAdapter.disableForegroundDispatch(activity) }
+            runCatching { cardEmulation?.setPreferredService(activity, hceComponent) }
+            return
+        }
+
+        runCatching { cardEmulation?.unsetPreferredService(activity) }
 
         var flags = NfcAdapter.FLAG_READER_NFC_A or
             NfcAdapter.FLAG_READER_NFC_B or
@@ -93,7 +139,11 @@ class NfcController(private val appContext: Context) {
     }
 
     fun disableInActivity(activity: Activity) {
+        if (foregroundActivityRef?.get() === activity) {
+            foregroundActivityRef = null
+        }
         val nfcAdapter = adapter ?: return
+        runCatching { CardEmulation.getInstance(nfcAdapter)?.unsetPreferredService(activity) }
         runCatching { nfcAdapter.disableReaderMode(activity) }
         runCatching { nfcAdapter.disableForegroundDispatch(activity) }
     }

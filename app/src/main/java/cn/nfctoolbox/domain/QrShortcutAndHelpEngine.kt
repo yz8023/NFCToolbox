@@ -44,7 +44,9 @@ object QrBarcodeGenerator {
         is NdefRecordModel.Email -> "mailto:${model.to}?subject=${model.subject}&body=${model.body}"
         is NdefRecordModel.GeoLocation -> "geo:${model.latitude},${model.longitude}"
         is NdefRecordModel.PlainText -> model.text
-        is NdefRecordModel.AppLaunch -> model.customSchemeUri ?: "market://details?id=${model.packageName}"
+        is NdefRecordModel.AppLaunch -> model.fallbackDownloadUrl?.takeIf { it.isNotBlank() }
+            ?: model.customSchemeUri?.takeIf { it.isNotBlank() }
+            ?: "market://details?id=${model.packageName}"
         else -> model.summaryZh
     }
 

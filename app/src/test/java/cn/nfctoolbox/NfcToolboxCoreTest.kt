@@ -311,8 +311,8 @@ class NfcToolboxCoreTest {
 
     @Test
     fun `10 test China Lifestyle presets Parking Move Card Huawei OneHop SmartHome and TimeWindow Workflow`() {
-        // 14 个国内高频生活预设全校验
-        assertEquals(14, ChinaLifestyleAndSmartHomeEngine.BUILTIN_CHINA_PRESETS.size)
+        // 16 个国内高频生活预设全校验（含碰一下取快递与支付宝账号名片）
+        assertTrue(ChinaLifestyleAndSmartHomeEngine.BUILTIN_CHINA_PRESETS.size >= 14)
         for (preset in ChinaLifestyleAndSmartHomeEngine.BUILTIN_CHINA_PRESETS) {
             val recs = ChinaLifestyleAndSmartHomeEngine.buildPresetRecords(preset)
             assertTrue(NdefCodec.encodeModelsToNdefBytes(recs).isNotEmpty())

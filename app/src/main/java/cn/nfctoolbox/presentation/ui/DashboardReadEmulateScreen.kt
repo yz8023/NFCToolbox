@@ -29,15 +29,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.nfctoolbox.data.CardProductClassifier
 import cn.nfctoolbox.data.EmulationCardSlotEntity
 import cn.nfctoolbox.model.NdefRecordModel
 import cn.nfctoolbox.model.SignatureVerifyStatus
 import cn.nfctoolbox.model.TagInspectionReport
 import cn.nfctoolbox.presentation.ActiveTagMode
+import cn.nfctoolbox.presentation.CardEmulationRunMode
 import cn.nfctoolbox.presentation.NfcToolboxViewModel
 import cn.nfctoolbox.presentation.ToolboxUiState
 import cn.nfctoolbox.root.CardEmulationHceService
 import cn.nfctoolbox.root.EmulationActiveTier
+import cn.nfctoolbox.root.HceApduLogEntry
 import com.zeroui.kit.components.AccentBanner
 import com.zeroui.kit.components.Button
 import com.zeroui.kit.components.ButtonVariant
@@ -47,11 +50,13 @@ import com.zeroui.kit.components.HorizontalDivider
 import com.zeroui.kit.components.Icon
 import com.zeroui.kit.components.IconButton
 import com.zeroui.kit.components.ManagedDialog
+import com.zeroui.kit.components.SegmentedTabs
 import com.zeroui.kit.components.SwitchPreference
 import com.zeroui.kit.components.Text
 import com.zeroui.kit.components.TextButton
 import com.zeroui.kit.components.TextField
 import com.zeroui.kit.theme.ZeroTheme
+import kotlinx.coroutines.launch
 
 @Composable
 fun DashboardReadEmulateScreen(
@@ -63,6 +68,8 @@ fun DashboardReadEmulateScreen(
     val context = LocalContext.current
     val slots by viewModel.emulationSlots.collectAsState()
     val hceWrites by viewModel.hceReceivedVirtualWrites.collectAsState()
+    val hceApduLogs by viewModel.hceApduTraceLogs.collectAsState()
+    val readerPausedForEmulation by viewModel.readerPausedForEmulation.collectAsState()
     val rfField by viewModel.externalRfFieldState.collectAsState()
     val extReader by viewModel.connectedExternalReader.collectAsState()
 
@@ -88,12 +95,10 @@ fun DashboardReadEmulateScreen(
                     onRunSelfLoopbackDemo = {
                         viewModel.injectLoopbackDemoInspection(
                             listOf(
-                                NdefRecordModel.AppLaunch(
-                                    packageName = "com.eg.android.AlipayGphone",
-                                    customSchemeUri = "alipays://platformapi/startapp?appId=20000056",
-                                    includeAar = true
-                                ),
-                                NdefRecordModel.Url("https://github.com/yz8023/NFCToolbox")
+                                NdefRecordModel.WifiNetwork(
+                                    ssid = "NFCToolbox_5G_Guest",
+                                    password = "Tap2Connect!"
+                                )
                             )
                         )
                     }
@@ -160,13 +165,19 @@ fun DashboardReadEmulateScreen(
         item {
             LiveEmulationStripCard(
                 slots = slots,
+                runMode = uiState.emulationRunMode,
+                readerPausedForEmulation = readerPausedForEmulation,
                 activeTier = uiState.activeEmulationTier,
                 rfFieldOn = rfField.fieldOn,
                 rfFieldCount = rfField.totalFieldOnCount,
+                hceApduLogs = hceApduLogs,
                 virtualWritableMode = virtualWritableMode,
                 receivedVirtualCount = hceWrites.size,
-                onActivateSlot = { slot -> viewModel.activateEmulationCardSlot(context, slot) },
+                onSelectRunMode = { mode -> viewModel.setEmulationRunMode(mode) },
+                onReplaySlot = { slot, runNow -> viewModel.replayEmulationSlotLocally(context, slot, runNow) },
+                onEmulateSlot = { slot -> viewModel.activateEmulationCardSlot(context, slot, CardEmulationRunMode.TAG_EMULATION) },
                 onStopEmulation = { viewModel.stopAllEmulationAndRestoreDefault() },
+                onClearHceLogs = { viewModel.clearHceApduTraceLogs() },
                 onDeleteSlot = { id -> viewModel.deleteEmulationCardSlot(id) },
                 onToggleVirtualTarget = { enabled ->
                     virtualWritableMode = enabled
@@ -267,15 +278,22 @@ fun DashboardReadEmulateScreen(
         var plainResult by remember { mutableStateOf<String?>(null) }
         var errorMsg by remember { mutableStateOf<String?>(null) }
 
+        val hint = cn.nfctoolbox.cardops.EncryptedNdefNoteCodec.extractPublicHint(capsule)
+        val scope = rememberCoroutineScope()
+        var decrypting by remember { mutableStateOf(false) }
+
         ManagedDialog(
             onDismiss = { showDecryptCapsuleDialog = null },
             title = "解密 AES-256-GCM 私密胶囊"
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (!hint.isNullOrBlank()) {
+                    CopyableParamRow(label = "胶囊公开提示语", value = hint, monospace = false)
+                }
                 TextField(
                     value = pwd,
                     onValueChange = { pwd = it },
-                    label = "输入胶囊口令",
+                    label = "输入胶囊口令（任意长度）",
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -284,14 +302,22 @@ fun DashboardReadEmulateScreen(
                     CopyableParamRow(label = "解密明文内容", value = it, monospace = false)
                 }
                 DialogButtons(
-                    confirmText = "离线解密",
+                    confirmText = if (decrypting) "解密中..." else "离线解密",
                     cancelText = "关闭",
                     onConfirm = {
-                        viewModel.decryptSecretCapsuleRecord(capsule, pwd).onSuccess { (hint, plain) ->
-                            errorMsg = null
-                            plainResult = "[$hint]\n$plain"
-                        }.onFailure { e ->
-                            errorMsg = e.message
+                        if (decrypting) return@DialogButtons
+                        decrypting = true
+                        scope.launch {
+                            val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                                viewModel.decryptSecretCapsuleRecord(capsule, pwd)
+                            }
+                            decrypting = false
+                            res.onSuccess { (h, plain) ->
+                                errorMsg = null
+                                plainResult = "[$h]\n$plain"
+                            }.onFailure { e ->
+                                errorMsg = e.message
+                            }
                         }
                     },
                     onCancel = { close { showDecryptCapsuleDialog = null } }
@@ -542,31 +568,21 @@ private fun InspectedCardSemanticFirstSection(
 ) {
     val context = LocalContext.current
     val colors = ZeroTheme.colors
-    val catCode = uiState.latestClassificationEvidence?.categoryCode ?: "ACCESS_DOOR"
+    val catCode = uiState.latestClassificationEvidence?.categoryCode ?: CardProductClassifier.classifyInspectedReport(report)
     val transit = report.transitCardInfo
-    val hasRichSemanticContent = report.ndefRecords.isNotEmpty() || transit != null || uiState.latestDecodedAlipayRing != null
+    val activeAlipayInfo = uiState.latestDecodedAlipayRing?.takeIf { catCode == "ALIPAY_TOUCH" }
+    val hasRichSemanticContent = report.ndefRecords.isNotEmpty() || transit != null || activeAlipayInfo != null
     var expandHardwareParams by remember(report.uidHex, report.timestampMs) {
         mutableStateOf(!hasRichSemanticContent)
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SkeuomorphicNfcCard(
-            title = report.cardAlias ?: uiState.latestClassificationEvidence?.categoryNameZh ?: report.cardModelDetailZh,
+            title = CardProductClassifier.deriveSemanticPrimaryTitle(report),
             uidFormatted = report.uidColonHex,
             categoryCode = catCode,
-            subtitle = when {
-                uiState.latestDecodedAlipayRing != null ->
-                    "支付宝碰一碰收款标签 · 纯码值 ${uiState.latestDecodedAlipayRing.extractedCodeToken}"
-                transit != null ->
-                    "${transit.cardBrandZh} (${transit.cityNameZh}) · 卡号 ${transit.cardNumber}"
-                report.ndefRecords.isNotEmpty() ->
-                    report.ndefRecords.first().let { "${it.categoryTitleZh}：${it.summaryZh}" }
-                else ->
-                    "${report.cardModelDetailZh} · ${report.manufacturerNameZh}"
-            },
-            extraBadgeRight = report.signatureStatus.takeIf { it != SignatureVerifyStatus.NOT_SUPPORTED }?.let {
-                if (it == SignatureVerifyStatus.GENUINE_NXP) "NXP原厂✓" else "兼容/白卡"
-            },
+            subtitle = CardProductClassifier.deriveSemanticSubtitle(report),
+            extraBadgeRight = report.cardModelDetailZh.take(14),
             balanceText = transit?.balanceYuanFormatted,
             isEmulatingNow = uiState.activeEmulationTier != EmulationActiveTier.NONE,
             footerActions = {
@@ -578,7 +594,7 @@ private fun InspectedCardSemanticFirstSection(
                     ) {
                         Icon(Icons.Outlined.Contactless, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("实时模拟", fontSize = 12.sp)
+                        Text("标签仿真", fontSize = 12.sp)
                     }
                     TextButton(
                         text = "一键克隆",
@@ -596,7 +612,7 @@ private fun InspectedCardSemanticFirstSection(
                     ) {
                         Icon(Icons.Outlined.FlashOn, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(2.dp))
-                        Text("立即执行卡片动作", fontSize = 12.sp)
+                        Text("本地回放执行", fontSize = 12.sp)
                     }
                 }
                 Spacer(Modifier.weight(1f))
@@ -606,7 +622,7 @@ private fun InspectedCardSemanticFirstSection(
             }
         )
 
-        uiState.latestDecodedAlipayRing?.let { alipayInfo ->
+        activeAlipayInfo?.let { alipayInfo ->
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionHeader(
@@ -669,7 +685,20 @@ private fun InspectedCardSemanticFirstSection(
                                             }
                                         }.getOrDefault(false)
                                         if (!launched) {
-                                            Toast.makeText(context, "本机未安装 ${rec.packageName} 或无法处理该深链", Toast.LENGTH_SHORT).show()
+                                            val fallbackUrl = rec.fallbackDownloadUrl?.trim().orEmpty()
+                                            if (fallbackUrl.isNotBlank()) {
+                                                val openedFallback = runCatching {
+                                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                                    true
+                                                }.getOrDefault(false)
+                                                if (openedFallback) {
+                                                    Toast.makeText(context, "本机未安装 ${rec.packageName}，已自动打开补充下载链接", Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    Toast.makeText(context, "补充下载链接格式无效：$fallbackUrl", Toast.LENGTH_SHORT).show()
+                                                }
+                                            } else {
+                                                Toast.makeText(context, "本机未安装 ${rec.packageName} 或无法处理该深链", Toast.LENGTH_SHORT).show()
+                                            }
                                         }
                                     }
                                     is NdefRecordModel.Url -> {
@@ -1141,35 +1170,48 @@ private fun QuickEntryTile(
 @Composable
 private fun LiveEmulationStripCard(
     slots: List<EmulationCardSlotEntity>,
+    runMode: CardEmulationRunMode,
+    readerPausedForEmulation: Boolean,
     activeTier: EmulationActiveTier,
     rfFieldOn: Boolean,
     rfFieldCount: Int,
+    hceApduLogs: List<HceApduLogEntry>,
     virtualWritableMode: Boolean,
     receivedVirtualCount: Int,
-    onActivateSlot: (EmulationCardSlotEntity) -> Unit,
+    onSelectRunMode: (CardEmulationRunMode) -> Unit,
+    onReplaySlot: (EmulationCardSlotEntity, Boolean) -> Unit,
+    onEmulateSlot: (EmulationCardSlotEntity) -> Unit,
     onStopEmulation: () -> Unit,
+    onClearHceLogs: () -> Unit,
     onDeleteSlot: (Long) -> Unit,
     onToggleVirtualTarget: (Boolean) -> Unit,
     onOpenChipDiag: () -> Unit
 ) {
     val colors = ZeroTheme.colors
+    var showApduLogPanel by remember { mutableStateOf(false) }
+
     ListCardSafeWrapper {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Contactless, contentDescription = null, tint = colors.accent)
                 Spacer(Modifier.width(6.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("实时卡片模拟流 (Android 15+ 免Root / Root / HCE)", style = ZeroTheme.typography.label, fontWeight = FontWeight.Bold)
+                    Text("双引擎卡片模拟中枢 (本地回放 / 标签仿真)", style = ZeroTheme.typography.label, fontWeight = FontWeight.Bold)
                     Text(
-                        text = "${activeTier.labelZh} · 外部刷卡感应 $rfFieldCount 次${if (rfFieldOn) " (场强激励中!)" else ""}",
+                        text = if (readerPausedForEmulation || activeTier != EmulationActiveTier.NONE) {
+                            "● 正在被动监听仿真：${activeTier.labelZh} · 感应 $rfFieldCount 次${if (rfFieldOn) " (场强激励中!)" else ""}"
+                        } else {
+                            "主动读卡轮询就绪 · 点击卡槽可执行本地回放或开启对外标签仿真"
+                        },
                         style = ZeroTheme.typography.caption,
-                        color = if (activeTier != EmulationActiveTier.NONE) colors.accent else colors.contentMuted
+                        color = if (readerPausedForEmulation || activeTier != EmulationActiveTier.NONE) colors.accent else colors.contentMuted
                     )
                 }
-                if (activeTier != EmulationActiveTier.NONE) {
+                if (readerPausedForEmulation || activeTier != EmulationActiveTier.NONE) {
                     TextButton(
-                        text = "停止并还原",
+                        text = "停止仿真·恢复读卡",
                         onClick = onStopEmulation,
+                        variant = ButtonVariant.Primary,
                         minHeight = 30.dp,
                         insideMargin = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         textStyle = ZeroTheme.typography.caption
@@ -1185,48 +1227,175 @@ private fun LiveEmulationStripCard(
                 }
             }
 
+            SegmentedTabs(
+                labels = listOf(
+                    "① 本地回放 (本机免卡触发)",
+                    "② 标签仿真 (对外刷卡/碰手机)"
+                ),
+                selectedIndex = if (runMode == CardEmulationRunMode.LOCAL_REPLAY) 0 else 1,
+                onSelected = { idx ->
+                    onSelectRunMode(if (idx == 0) CardEmulationRunMode.LOCAL_REPLAY else CardEmulationRunMode.TAG_EMULATION)
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            AccentBanner(
+                text = if (runMode == CardEmulationRunMode.LOCAL_REPLAY) {
+                    "【本地回放】：无需第二台手机或实体卡，点击已存卡槽即可在本机还原完整卡片详情，并一键触发打开应用、网页、Wi-Fi 或自动化场景。"
+                } else {
+                    "【标签仿真】：自动暂停主动读卡轮询并切入射频被动监听态！含 NDEF 数据的卡片（Wi-Fi/名片/收款贴/应用）免权限即可被外部手机或读卡器碰一碰秒读；纯门禁固定 UID 配合 Android 15+ Shizuku 或 Root 生效。"
+                },
+                compact = true
+            )
+
             if (slots.isEmpty()) {
                 Text(
-                    "贴卡读取任意门禁/标签后点击「实时模拟」，卡槽将固定在此，下拉系统控制中心「NFC 一键切卡」磁贴也可循环切卡。",
+                    "暂无模拟卡槽：贴卡读取任意卡片后点击「标签仿真」，或在「卡包分类」中将已读卡片加入模拟槽即可在此一键调用。",
                     style = ZeroTheme.typography.caption,
                     color = colors.contentMuted
                 )
             } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    slots.forEach { slot ->
+                        val hasNdef = slot.hceNdefHex.isNotBlank() || slot.ndefRecordsJson.isNotBlank()
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (slot.isActive && (readerPausedForEmulation || activeTier != EmulationActiveTier.NONE)) {
+                                        colors.accentContainer
+                                    } else {
+                                        colors.outline.copy(alpha = 0.20f)
+                                    }
+                                )
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = if (hasNdef) Icons.Outlined.WifiTethering else Icons.Outlined.CreditCard,
+                                        contentDescription = null,
+                                        tint = colors.accent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = slot.slotName,
+                                            style = ZeroTheme.typography.label,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "UID ${slot.uidHex} · SAK 0x%02X · %s".format(
+                                                slot.sakByte,
+                                                if (hasNdef) "含 NDEF 载荷 (${slot.hceNdefHex.length / 2}B)" else "纯卡号 UID"
+                                            ),
+                                            style = ZeroTheme.typography.caption.copy(fontFamily = MonoFontFamily),
+                                            color = colors.contentMuted
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onDeleteSlot(slot.id) },
+                                        minHeight = 26.dp,
+                                        minWidth = 26.dp
+                                    ) {
+                                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除卡槽", modifier = Modifier.size(16.dp))
+                                    }
+                                }
+
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (runMode == CardEmulationRunMode.LOCAL_REPLAY) {
+                                        TextButton(
+                                            text = "载入卡片详情",
+                                            onClick = { onReplaySlot(slot, false) },
+                                            minHeight = 30.dp,
+                                            modifier = Modifier.weight(1f),
+                                            insideMargin = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                            textStyle = ZeroTheme.typography.caption
+                                        )
+                                        if (hasNdef) {
+                                            TextButton(
+                                                text = "本地立即执行动作",
+                                                onClick = { onReplaySlot(slot, true) },
+                                                variant = ButtonVariant.Primary,
+                                                minHeight = 30.dp,
+                                                modifier = Modifier.weight(1f),
+                                                insideMargin = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                                textStyle = ZeroTheme.typography.caption
+                                            )
+                                        }
+                                    } else {
+                                        TextButton(
+                                            text = if (slot.isActive && readerPausedForEmulation) "正在对外仿真中 (点击重发)" else "开启对外标签仿真",
+                                            onClick = { onEmulateSlot(slot) },
+                                            variant = ButtonVariant.Primary,
+                                            minHeight = 30.dp,
+                                            modifier = Modifier.weight(1f),
+                                            insideMargin = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            textStyle = ZeroTheme.typography.caption
+                                        )
+                                        TextButton(
+                                            text = "本地查看",
+                                            onClick = { onReplaySlot(slot, false) },
+                                            minHeight = 30.dp,
+                                            insideMargin = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            textStyle = ZeroTheme.typography.caption
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (hceApduLogs.isNotEmpty() || readerPausedForEmulation) {
+                HorizontalDivider()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .clickable { showApduLogPanel = !showApduLogPanel },
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    slots.forEach { slot ->
-                        Row(
+                    Text(
+                        text = "实时外部读卡 APDU 交互监控 (${hceApduLogs.size} 帧)",
+                        style = ZeroTheme.typography.caption,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.accent,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (hceApduLogs.isNotEmpty()) {
+                        Text(
+                            text = "清空",
+                            style = ZeroTheme.typography.caption,
+                            color = colors.contentMuted,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(if (slot.isActive) colors.accent else colors.outline.copy(alpha = 0.22f))
-                                .clickable { onActivateSlot(slot) }
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                if (slot.isActive) Icons.Outlined.RadioButtonChecked else Icons.Outlined.RadioButtonUnchecked,
-                                contentDescription = null,
-                                tint = if (slot.isActive) colors.onAccent else colors.content,
-                                modifier = Modifier.size(15.dp)
-                            )
+                                .clickable { onClearHceLogs() }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                    Icon(
+                        imageVector = if (showApduLogPanel) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                if (showApduLogPanel) {
+                    if (hceApduLogs.isEmpty()) {
+                        Text(
+                            "监听中：请将另一台开启 NFC 的手机或读卡器贴近本机背面天线区，握手报文将实时滚动显示...",
+                            style = ZeroTheme.typography.caption,
+                            color = colors.contentMuted
+                        )
+                    } else {
+                        hceApduLogs.take(8).forEach { log ->
                             Text(
-                                text = "${slot.slotName} (${slot.uidHex})",
-                                style = ZeroTheme.typography.caption,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (slot.isActive) colors.onAccent else colors.content
-                            )
-                            Icon(
-                                Icons.Outlined.Close,
-                                contentDescription = "删除卡槽",
-                                tint = if (slot.isActive) colors.onAccent else colors.contentMuted,
-                                modifier = Modifier
-                                    .size(14.dp)
-                                    .clickable { onDeleteSlot(slot.id) }
+                                text = "[${log.timeFormatted}] ${log.stepTitleZh}\n  C-APDU: ${log.commandHex} -> R-APDU: ${log.responseHex.take(24)}${if (log.responseHex.length > 24) "..." else ""}",
+                                style = ZeroTheme.typography.caption.copy(fontFamily = MonoFontFamily, fontSize = 11.sp),
+                                color = colors.contentMuted
                             )
                         }
                     }

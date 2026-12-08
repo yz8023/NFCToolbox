@@ -8,12 +8,26 @@ import cn.nfctoolbox.model.NdefRecordModel
 import cn.nfctoolbox.protocol.NdefCodec
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.Serializable
 import java.nio.ByteBuffer
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Serializable
+data class HceApduLogEntry(
+    val timestampMs: Long = System.currentTimeMillis(),
+    val timeFormatted: String = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date(timestampMs)),
+    val stepTitleZh: String,
+    val commandHex: String,
+    val responseHex: String
+)
 
 /**
  * 纯函数式可独立测试的 NFC Forum Type 4 Tag APDU 协议状态机：
  * 1) 完整支持 P2=0x00 / 0x0C / 0x04 的 EF 选择，兼容 iOS CoreNFC 与全系安卓协议栈；
- * 2) 支持 READ BINARY (00 B0) 与 UPDATE BINARY (00 D6 虚拟空白靶卡接收模式)。
+ * 2) 支持 READ BINARY (00 B0) 与 UPDATE BINARY (00 D6 虚拟空白靶卡接收模式)；
+ * 3) 实时记录每一帧外部读卡设备 APDU 交互日志供「标签仿真」面板可视化监控。
  */
 class Type4NdefHceStateMachine {
 
@@ -27,7 +41,9 @@ class Type4NdefHceStateMachine {
     }
 
     fun handleApdu(commandApdu: ByteArray?): ByteArray {
-        if (commandApdu == null || commandApdu.size < 4) return CardEmulationHceService.SW_NOT_FOUND
+        if (commandApdu == null || commandApdu.size < 4) {
+            return recordAndReturn("非法短帧", commandApdu, CardEmulationHceService.SW_NOT_FOUND)
+        }
         val cla = commandApdu[0].toInt() and 0xFF
         val ins = commandApdu[1].toInt() and 0xFF
         val p1 = commandApdu[2].toInt() and 0xFF
@@ -38,16 +54,23 @@ class Type4NdefHceStateMachine {
         if (cla == 0x00 && ins == 0xA4 && p1 == 0x04) {
             selectedFile = SelectedFile.NONE
             syncScratchFromCurrentPayload()
-            return CardEmulationHceService.SW_OK
+            return recordAndReturn("SELECT NDEF AID (握手成功)", commandApdu, CardEmulationHceService.SW_OK)
         }
 
         // 2. SELECT EF File by ID (00 A4 00 [00|0C|04] 02 E103/E104)
         if (cla == 0x00 && ins == 0xA4 && p1 == 0x00 && commandApdu.size >= 7) {
             val fileId = commandApdu.copyOfRange(5, 7).toHexString()
             return when (fileId) {
-                "E103" -> { selectedFile = SelectedFile.CC_FILE; CardEmulationHceService.SW_OK }
-                "E104" -> { selectedFile = SelectedFile.NDEF_FILE; syncScratchFromCurrentPayload(); CardEmulationHceService.SW_OK }
-                else -> CardEmulationHceService.SW_NOT_FOUND
+                "E103" -> {
+                    selectedFile = SelectedFile.CC_FILE
+                    recordAndReturn("SELECT CC 能力容器 (E103)", commandApdu, CardEmulationHceService.SW_OK)
+                }
+                "E104" -> {
+                    selectedFile = SelectedFile.NDEF_FILE
+                    syncScratchFromCurrentPayload()
+                    recordAndReturn("SELECT NDEF 数据文件 (E104)", commandApdu, CardEmulationHceService.SW_OK)
+                }
+                else -> recordAndReturn("SELECT 未知文件 ($fileId)", commandApdu, CardEmulationHceService.SW_NOT_FOUND)
             }
         }
 
@@ -61,20 +84,26 @@ class Type4NdefHceStateMachine {
                     val msg = CardEmulationHceService.emulatedNdefPayload
                     ByteBuffer.allocate(2 + msg.size).putShort(msg.size.toShort()).put(msg).array()
                 }
-                SelectedFile.NONE -> return CardEmulationHceService.SW_NOT_FOUND
+                SelectedFile.NONE -> return recordAndReturn("READ BINARY (未选文件)", commandApdu, CardEmulationHceService.SW_NOT_FOUND)
             }
-            if (offset >= source.size) return CardEmulationHceService.SW_NOT_FOUND
+            if (offset >= source.size) return recordAndReturn("READ BINARY 越界", commandApdu, CardEmulationHceService.SW_NOT_FOUND)
             val end = (offset + le).coerceAtMost(source.size)
-            return source.copyOfRange(offset, end) + CardEmulationHceService.SW_OK
+            val resp = source.copyOfRange(offset, end) + CardEmulationHceService.SW_OK
+            val targetName = if (selectedFile == SelectedFile.CC_FILE) "CC" else "NDEF"
+            return recordAndReturn("READ $targetName [offset=$offset, len=${end - offset}]", commandApdu, resp)
         }
 
         // 4. UPDATE BINARY (00 D6 offsetH offsetL Lc [Data...]) — 虚拟空白靶卡接收写入模式
         if (cla == 0x00 && ins == 0xD6 && selectedFile == SelectedFile.NDEF_FILE) {
-            if (!CardEmulationHceService.allowExternalWrite) return CardEmulationHceService.SW_WRITE_FORBIDDEN
-            if (commandApdu.size < 5) return CardEmulationHceService.SW_WRONG_LENGTH
+            if (!CardEmulationHceService.allowExternalWrite) {
+                return recordAndReturn("拦截外部写入 (只读仿真中)", commandApdu, CardEmulationHceService.SW_WRITE_FORBIDDEN)
+            }
+            if (commandApdu.size < 5) return recordAndReturn("UPDATE 长度错误", commandApdu, CardEmulationHceService.SW_WRONG_LENGTH)
             val offset = (p1 shl 8) or p2
             val lc = commandApdu[4].toInt() and 0xFF
-            if (commandApdu.size < 5 + lc || offset + lc > writeScratchBuffer.size) return CardEmulationHceService.SW_WRONG_LENGTH
+            if (commandApdu.size < 5 + lc || offset + lc > writeScratchBuffer.size) {
+                return recordAndReturn("UPDATE 偏移越界", commandApdu, CardEmulationHceService.SW_WRONG_LENGTH)
+            }
 
             System.arraycopy(commandApdu, 5, writeScratchBuffer, offset, lc)
             if (offset == 0 && lc >= 2) {
@@ -85,10 +114,21 @@ class Type4NdefHceStateMachine {
                     CardEmulationHceService.publishVirtualWrite(newMsg)
                 }
             }
-            return CardEmulationHceService.SW_OK
+            return recordAndReturn("接收外部写入 NDEF [offset=$offset, lc=$lc]", commandApdu, CardEmulationHceService.SW_OK)
         }
 
-        return CardEmulationHceService.SW_OK
+        return recordAndReturn("通用指令应答", commandApdu, CardEmulationHceService.SW_OK)
+    }
+
+    private fun recordAndReturn(stepTitleZh: String, cmd: ByteArray?, resp: ByteArray): ByteArray {
+        CardEmulationHceService.appendApduLog(
+            HceApduLogEntry(
+                stepTitleZh = stepTitleZh,
+                commandHex = cmd?.toHexString().orEmpty(),
+                responseHex = resp.toHexString()
+            )
+        )
+        return resp
     }
 
     private fun buildCapabilityContainerBytes(): ByteArray {
@@ -131,6 +171,17 @@ class CardEmulationHceService : HostApduService() {
         private val _receivedVirtualWrites = MutableStateFlow<List<NdefRecordModel>>(emptyList())
         val receivedVirtualWrites: StateFlow<List<NdefRecordModel>> = _receivedVirtualWrites
 
+        private val _apduTraceLogs = MutableStateFlow<List<HceApduLogEntry>>(emptyList())
+        val apduTraceLogs: StateFlow<List<HceApduLogEntry>> = _apduTraceLogs
+
+        internal fun appendApduLog(entry: HceApduLogEntry) {
+            _apduTraceLogs.value = (listOf(entry) + _apduTraceLogs.value).take(50)
+        }
+
+        fun clearApduLogs() {
+            _apduTraceLogs.value = emptyList()
+        }
+
         internal fun publishVirtualWrite(rawMsg: ByteArray) {
             runCatching { NdefCodec.decodeNdefBytesToModels(rawMsg) }.onSuccess { parsed ->
                 _receivedVirtualWrites.value = parsed
@@ -144,6 +195,13 @@ class CardEmulationHceService : HostApduService() {
         stateMachine.handleApdu(commandApdu)
 
     override fun onDeactivated(reason: Int) {
+        appendApduLog(
+            HceApduLogEntry(
+                stepTitleZh = if (reason == DEACTIVATION_LINK_LOSS) "射频场移开 (会话完成)" else "应用切换断开 ($reason)",
+                commandHex = "--",
+                responseHex = "--"
+            )
+        )
         stateMachine.resetSession()
     }
 }

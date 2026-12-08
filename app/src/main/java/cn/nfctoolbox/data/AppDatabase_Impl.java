@@ -48,7 +48,7 @@ public final class AppDatabase_Impl extends AppDatabase {
   @Override
   @NonNull
   protected SupportSQLiteOpenHelper createOpenHelper(@NonNull final DatabaseConfiguration config) {
-    final SupportSQLiteOpenHelper.Callback _openCallback = new RoomOpenHelper(config, new RoomOpenHelper.Delegate(3) {
+    final SupportSQLiteOpenHelper.Callback _openCallback = new RoomOpenHelper(config, new RoomOpenHelper.Delegate(4) {
       @Override
       public void createAllTables(@NonNull final SupportSQLiteDatabase db) {
         db.execSQL("CREATE TABLE IF NOT EXISTS `card_categories` (`categoryCode` TEXT NOT NULL, `displayNameZh` TEXT NOT NULL, `iconKey` TEXT NOT NULL, `sortOrder` INTEGER NOT NULL, `isBuiltIn` INTEGER NOT NULL, PRIMARY KEY(`categoryCode`))");
@@ -60,9 +60,9 @@ public final class AppDatabase_Impl extends AppDatabase {
         db.execSQL("CREATE TABLE IF NOT EXISTS `key_dictionary` (`keyHex` TEXT NOT NULL, `groupName` TEXT NOT NULL, `addedAtMs` INTEGER NOT NULL, PRIMARY KEY(`keyHex`))");
         db.execSQL("CREATE TABLE IF NOT EXISTS `mifare_dumps` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `title` TEXT NOT NULL, `uidHex` TEXT NOT NULL, `categoryCode` TEXT NOT NULL, `cardSizeBytes` INTEGER NOT NULL, `mctContent` TEXT NOT NULL, `createdAtMs` INTEGER NOT NULL)");
         db.execSQL("CREATE TABLE IF NOT EXISTS `task_workflows` (`workflowId` TEXT NOT NULL, `title` TEXT NOT NULL, `stepsJson` TEXT NOT NULL, `enabled` INTEGER NOT NULL, `updatedAtMs` INTEGER NOT NULL, PRIMARY KEY(`workflowId`))");
-        db.execSQL("CREATE TABLE IF NOT EXISTS `emulation_card_slots` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `slotName` TEXT NOT NULL, `uidHex` TEXT NOT NULL, `categoryCode` TEXT NOT NULL, `sakByte` INTEGER NOT NULL, `hceNdefHex` TEXT NOT NULL, `isActive` INTEGER NOT NULL, `createdAtMs` INTEGER NOT NULL)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS `emulation_card_slots` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `slotName` TEXT NOT NULL, `uidHex` TEXT NOT NULL, `categoryCode` TEXT NOT NULL, `sakByte` INTEGER NOT NULL, `hceNdefHex` TEXT NOT NULL, `fullReportJson` TEXT NOT NULL, `ndefRecordsJson` TEXT NOT NULL, `isActive` INTEGER NOT NULL, `createdAtMs` INTEGER NOT NULL)");
         db.execSQL("CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)");
-        db.execSQL("INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '00278adf2cc1c88819b95957b15520b3')");
+        db.execSQL("INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '00278adf2cc1c88819b95957b15520b4')");
       }
 
       @Override

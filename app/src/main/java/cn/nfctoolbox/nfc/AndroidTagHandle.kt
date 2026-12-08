@@ -128,7 +128,7 @@ class AndroidTagHandle(
             override fun connect() = tech.connect()
             override fun close() = tech.close()
             override fun readRawNdefBytes(): ByteArray? =
-                (tech.ndefMessage ?: tech.cachedNdefMessage)?.toByteArray()
+                (runCatching { tech.ndefMessage }.getOrNull() ?: tech.cachedNdefMessage)?.toByteArray()
             override fun writeRawNdefBytes(rawMessage: ByteArray) =
                 tech.writeNdefMessage(NdefMessage(rawMessage))
             override fun makeReadOnly(): Boolean = tech.makeReadOnly()

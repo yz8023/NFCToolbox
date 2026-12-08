@@ -154,7 +154,7 @@ object SelfTapLoopbackEngine {
             }
         }
 
-        // 2. 若为应用启动记录（如打开王者荣耀、网易云唱片、微信扫一扫等）
+        // 2. 若为应用启动记录（如打开王者荣耀、网易云唱片、微信扫一扫、带未安装下载跳转的应用贴等）
         if (primary is NdefRecordModel.AppLaunch) {
             if (!primary.customSchemeUri.isNullOrBlank()) {
                 val schemeIntent = Intent(Intent.ACTION_VIEW, Uri.parse(primary.customSchemeUri)).apply {
@@ -176,7 +176,14 @@ object SelfTapLoopbackEngine {
                     context.startActivity(launchIntent)
                     return@runCatching "本机自刷成功：已直接启动本机应用 (${primary.packageName})"
                 }
-                error("本机未安装目标应用 (${primary.packageName})，无法在本机拉起")
+                if (!primary.fallbackDownloadUrl.isNullOrBlank()) {
+                    val dlIntent = Intent(Intent.ACTION_VIEW, Uri.parse(primary.fallbackDownloadUrl.trim())).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(dlIntent)
+                    return@runCatching "本机未安装 ${primary.packageName}，已自动跳转至补充下载链接：${primary.fallbackDownloadUrl}"
+                }
+                error("本机未安装目标应用 (${primary.packageName})，且未配置备用下载链接")
             }
         }
 
@@ -240,10 +247,62 @@ object SelfTapLoopbackEngine {
 // ============================================================================
 
 @Serializable
+enum class AlipayTouchSceneType(
+    val titleZh: String,
+    val badgeZh: String,
+    val ulinkRoute: String,
+    val descriptionZh: String
+) {
+    TAP_PAYMENT(
+        titleZh = "碰一下支付 / 收钱码",
+        badgeZh = "ulink/sn",
+        ulinkRoute = "sn",
+        descriptionZh = "支持个人收钱码与商家碰一下蓝环（可选附加或去除 ?noT=ntagtqp 标识）"
+    ),
+    RED_PACKET(
+        titleZh = "碰一下领红包码",
+        badgeZh = "ulink/nrps",
+        ulinkRoute = "nrps",
+        descriptionZh = "专属 nrps 红包通道 + ?noT=ntagtqp（需 23 位纸质红包码；30 位虚拟红包码不支持 nrps）"
+    ),
+    ACCOUNT_QR_OR_ADD_FRIEND(
+        titleZh = "账号二维码 / 直接加好友",
+        badgeZh = "名片/20000186",
+        ulinkRoute = "sn",
+        descriptionZh = "支持扫码支付宝个人名片二维码跳转，或填写 2088 UserId + 账号实现碰一下直接加好友"
+    ),
+    EXPRESS_PICKUP(
+        titleZh = "碰一下取快递",
+        badgeZh = "驿站/快递柜",
+        ulinkRoute = "dc0",
+        descriptionZh = "支持扫驿站/丰巢/菜鸟蓝环或取件码，也支持无码一键直达菜鸟裹裹身份码页"
+    ),
+    FOOD_ORDERING(
+        titleZh = "碰一下点餐",
+        badgeZh = "ulink/dc0",
+        ulinkRoute = "dc0",
+        descriptionZh = "使用官方 dc0 点餐通道封装桌码链接或商家点单小程序，顾客碰一下桌贴直达点餐"
+    ),
+    MINI_PROGRAM(
+        titleZh = "碰一下打开小程序",
+        badgeZh = "Scheme直达",
+        ulinkRoute = "dc0",
+        descriptionZh = "支持支付宝 16 位小程序 AppId+页面路径+参数，以及微信/通用小程序 URL Scheme"
+    )
+}
+
+@Serializable
+enum class MiniProgramPlatformType(val labelZh: String, val packageName: String) {
+    ALIPAY_MINI_APP("支付宝小程序 (AppId / Scheme + ulink 双保险)", AlipayTouchAndRingEngine.ALIPAY_PACKAGE),
+    WECHAT_MINI_APP("微信小程序 (weixin://dl/business/?t=... 或短链)", "com.tencent.mm"),
+    CUSTOM_SCHEME_MINI_APP("通用 App / 小程序自定义 Scheme", "")
+}
+
+@Serializable
 enum class AlipayRingEncodingMode(val labelZh: String, val descriptionZh: String) {
     OFFICIAL_BLUE_RING_ULINK_AND_AAR(
         "标准碰一碰双步骤格式（URL 在前 + 支付宝 AAR 在后，顺序锁定）",
-        "第 1 步写入 https://render.alipay.com/p/s/ulink/sn?... 完整链接，第 2 步写入打开应用 com.eg.android.AlipayGphone（顺序严禁颠倒）"
+        "第 1 步写入 https://render.alipay.com/p/s/ulink/<通道>?... 完整链接，第 2 步写入打开应用 com.eg.android.AlipayGphone（顺序严禁颠倒）"
     )
 }
 
@@ -292,14 +351,16 @@ data class AlipayRingBuildResult(
     val usedBlueRingMerchantParam: String,
     /** 第 1 步最终写入的完整链接（https://render.alipay.com/p/s/ulink/sn?...） */
     val generatedOuterUrlOrScheme: String,
-    /** 第 2 步最终写入的目标应用包名（固定 com.eg.android.AlipayGphone） */
+    /** 第 2 步最终写入的目标应用包名（默认 com.eg.android.AlipayGphone） */
     val targetAppPackage: String = AlipayTouchAndRingEngine.ALIPAY_PACKAGE,
-    /** 严格保序的两条 NDEF 记录：[0] = Url(generatedOuterUrlOrScheme), [1] = AAR(com.eg.android.AlipayGphone) */
+    /** 严格保序的两条 NDEF 记录：[0] = Url/URI, [1] = AAR */
     val records: List<NdefRecordModel>,
     val totalType2Bytes: Int,
     val fitsNtag213: Boolean,
     val fitsNtag215: Boolean,
-    val securityReminderZh: String
+    val securityReminderZh: String,
+    val sceneType: AlipayTouchSceneType = AlipayTouchSceneType.TAP_PAYMENT,
+    val validationWarningZh: String? = null
 )
 
 @Serializable
@@ -695,8 +756,14 @@ object AlipayTouchAndRingEngine {
         mifareEngine: MifareClassicEngine = MifareClassicEngine(),
         userConfiguredM1KeyHex: String = ""
     ): Result<String> = runCatching {
-        // 1. 写入前强制校验两步顺序未被打乱（第 1 步蓝环 URL -> 第 2 步 com.eg.android.AlipayGphone）
-        verifyStrictAlipayRecordOrderOrThrow(buildResult.records)
+        // 1. 若为支付宝专属模式，写入前强制校验两步顺序未被打乱；若为微信/通用小程序 Scheme，校验非空即可
+        if (buildResult.targetAppPackage == ALIPAY_PACKAGE &&
+            buildResult.records.firstOrNull().let { it is NdefRecordModel.Url && it.url.startsWith("https://", true) }
+        ) {
+            verifyStrictAlipayRecordOrderOrThrow(buildResult.records)
+        } else {
+            require(buildResult.records.isNotEmpty()) { "待写小程序或协议记录不能为空" }
+        }
 
         // 2. 通过原生 Android NFC / 外接硬件通道写入并强制执行字节级回读一致性校验！
         val lockPermanent = lockPolicy == AlipayTagLockPolicy.PERMANENT_READ_ONLY
@@ -746,5 +813,332 @@ object AlipayTouchAndRingEngine {
         val regex = Regex("""^(.*?qr\.alipay\.com(?:%252F|%2F|/))([A-Za-z0-9_\-]*)(.*)$""", RegexOption.IGNORE_CASE)
         val m = regex.find(url.trim()) ?: return null
         return Triple(m.groupValues[1], m.groupValues[2], m.groupValues[3])
+    }
+
+    /** 标准双层嵌套 `render.alipay.com/p/s/ulink/{route}` 封装器（1:1 对齐支付宝碰一下小蓝环 & NFC Tools PRO 协议） */
+    fun wrapCodeContentIntoUlink(route: String, targetContentUrlOrScheme: String): String {
+        val encOnce = URLEncoder.encode(targetContentUrlOrScheme.trim(), StandardCharsets.UTF_8.name())
+        val innerScheme = "alipay://nfc/app?id=10000007&actionType=route&codeContent=$encOnce"
+        val encScheme = URLEncoder.encode(innerScheme, StandardCharsets.UTF_8.name())
+        return "https://render.alipay.com/p/s/ulink/$route?s=dc&scheme=$encScheme"
+    }
+
+    /** 将完整的 `alipays://...` 或 `alipay://...` 协议包装进 `render.alipay.com/p/s/ulink/{route}` */
+    fun wrapRawSchemeIntoUlink(route: String, alipayScheme: String): String {
+        val encScheme = URLEncoder.encode(alipayScheme.trim(), StandardCharsets.UTF_8.name())
+        return "https://render.alipay.com/p/s/ulink/$route?s=dc&scheme=$encScheme"
+    }
+
+    /**
+     * 【红包码专属构建器 (`ulink/nrps` + `?noT=ntagtqp`)】
+     * - 自动校验 23 位实体纸质红包码 (`qr.alipay.com/[a-z0-9]{23}`) vs 30 位电子红包码；
+     * - 对 30 位虚拟红包码给出明确风险提示（支付宝 `nrps` 碰一下通道仅识别随官方贴纸附赠的 23 位纸质红包码）。
+     */
+    fun buildRedPacketRingFromInput(rawRedPacketQrOrCode: String): Result<AlipayRingBuildResult> = runCatching {
+        val token = extractPaymentCodeToken(rawRedPacketQrOrCode).getOrThrow()
+        val warning = when {
+            token.length == 30 ->
+                "⚠️ 检测到 30 位电子虚拟红包码 ($token)：支付宝碰一下红包通道 (ulink/nrps) 通常仅支持官方物料附赠的 23 位纸质红包码，虚拟红包码碰卡可能提示无效。"
+            token.length != 23 ->
+                "提示：标准纸质红包码长度通常为 23 位小写字母+数字（当前识别长度 ${token.length} 位），请确认提取自纸质红包二维码。"
+            else -> null
+        }
+        val innerTarget = "https://qr.alipay.com/$token?noT=ntagtqp"
+        val step1Url = wrapCodeContentIntoUlink("nrps", innerTarget)
+        val records = buildStrictOrderedAlipayRecords(step1Url)
+        verifyStrictAlipayRecordOrderOrThrow(records)
+        val budget = NdefCapacityEstimator.estimateBudget(records)
+        AlipayRingBuildResult(
+            rawQrInput = rawRedPacketQrOrCode.trim(),
+            extractedCodeToken = token,
+            extractedQrUrl = "https://qr.alipay.com/$token",
+            usedPrefixTemplate = "https://render.alipay.com/p/s/ulink/nrps?s=dc&scheme=...",
+            usedBlueRingMerchantParam = "?noT=ntagtqp",
+            generatedOuterUrlOrScheme = step1Url,
+            targetAppPackage = ALIPAY_PACKAGE,
+            records = records,
+            totalType2Bytes = budget.type2TlvTotalBytes,
+            fitsNtag213 = budget.type2TlvTotalBytes <= 144,
+            fitsNtag215 = budget.type2TlvTotalBytes <= 504,
+            securityReminderZh = "已按红包码专属通道 (ulink/nrps + ?noT=ntagtqp) 生成双记录标签！可单独烧录一张红包贴，或配合收款贴组成「先领红包再付款」双码台卡。",
+            sceneType = AlipayTouchSceneType.RED_PACKET,
+            validationWarningZh = warning
+        )
+    }
+
+    /**
+     * 【碰一下支付构建器（带 `noT=ntagtqp` 开关）】
+     * - `includeNotTag = true`：附带 `?noT=ntagtqp`（适合已开通碰一下收款权益的用户/商家）；
+     * - `includeNotTag = false`：去除碰一下标识（适合未申请碰一下的普通个人收钱码，一碰稳定跳转普通收银台）。
+     */
+    fun buildTapPaymentWithOption(
+        rawPaymentQrOrCode: String,
+        includeNotTag: Boolean = true
+    ): Result<AlipayRingBuildResult> = runCatching {
+        val token = extractPaymentCodeToken(rawPaymentQrOrCode).getOrThrow()
+        val innerTarget = if (includeNotTag) "https://qr.alipay.com/$token?noT=ntagtqp" else "https://qr.alipay.com/$token"
+        val step1Url = wrapCodeContentIntoUlink("sn", innerTarget)
+        val records = buildStrictOrderedAlipayRecords(step1Url)
+        verifyStrictAlipayRecordOrderOrThrow(records)
+        val budget = NdefCapacityEstimator.estimateBudget(records)
+        AlipayRingBuildResult(
+            rawQrInput = rawPaymentQrOrCode.trim(),
+            extractedCodeToken = token,
+            extractedQrUrl = "https://qr.alipay.com/$token",
+            usedPrefixTemplate = DEFAULT_BLUE_RING_URL_PREFIX,
+            usedBlueRingMerchantParam = if (includeNotTag) "?noT=ntagtqp" else "",
+            generatedOuterUrlOrScheme = step1Url,
+            targetAppPackage = ALIPAY_PACKAGE,
+            records = records,
+            totalType2Bytes = budget.type2TlvTotalBytes,
+            fitsNtag213 = budget.type2TlvTotalBytes <= 144,
+            fitsNtag215 = budget.type2TlvTotalBytes <= 504,
+            securityReminderZh = if (includeNotTag) {
+                "已附带碰一下标识 (?noT=ntagtqp)；若未开通官方碰一下服务导致报错，可勾选「去除碰一下标识」重试。"
+            } else {
+                "已去除碰一下标识，兼容任意个人收钱码一碰直达付款页。"
+            },
+            sceneType = AlipayTouchSceneType.TAP_PAYMENT
+        )
+    }
+
+    /**
+     * 【支付宝账号二维码跳转 & 碰一下直接加好友】
+     * - 模式 A（扫码或粘贴支付宝「我的二维码名片」链接，如 `https://qr.alipay.com/...` 或 `https://u.alipay.com/...`）：
+     *   通过 `ulink/sn` 路由碰一下直接打开对方支付宝个人主页/添加好友页；
+     * - 模式 B（输入 16 位 `2088...` UserId + 登录账号手机号/邮箱）：
+     *   生成 `alipays://platformapi/startapp?appId=20000186&actionType=addfriend&userId=...&loginId=...&source=by_f_v&alert=true`
+     *   封装进 `ulink/sn` + `com.eg.android.AlipayGphone`，一碰直接发起加好友（若对方关闭加好友验证则秒加成功）！
+     */
+    fun buildAccountOrAddFriendRing(
+        qrOrProfileLink: String = "",
+        directUserId2088: String = "",
+        directLoginId: String = ""
+    ): Result<AlipayRingBuildResult> = runCatching {
+        val cleanUid = directUserId2088.trim()
+        val cleanLogin = directLoginId.trim()
+        val cleanLink = qrOrProfileLink.trim()
+
+        val (step1Url, tokenSummary, shortDisplay) = if (cleanUid.isNotBlank()) {
+            require(cleanUid.matches(Regex("""^2088\d{12}$"""))) {
+                "支付宝 UserId (PID) 应为 2088 开头的 16 位纯数字（当前：$cleanUid）；若不清楚 PID，可直接用上方扫码扫您的支付宝个人名片二维码！"
+            }
+            val loginParam = if (cleanLogin.isNotBlank()) "&loginId=${URLEncoder.encode(cleanLogin, "UTF-8")}" else ""
+            val addFriendScheme = "alipays://platformapi/startapp?appId=20000186&actionType=addfriend&userId=$cleanUid$loginParam&source=by_f_v&alert=true"
+            Triple(
+                wrapRawSchemeIntoUlink("sn", addFriendScheme),
+                "UID:$cleanUid",
+                addFriendScheme
+            )
+        } else {
+            require(cleanLink.isNotBlank()) { "请扫描/粘贴您的支付宝个人二维码链接，或填写 2088 开头的 UserId" }
+            val normalizedUrl = if (cleanLink.startsWith("http", true) || cleanLink.startsWith("alipay", true)) {
+                cleanLink
+            } else {
+                "https://qr.alipay.com/$cleanLink"
+            }
+            val shortLabel = extractPaymentCodeToken(normalizedUrl).getOrDefault(normalizedUrl.takeLast(18))
+            Triple(
+                wrapCodeContentIntoUlink("sn", normalizedUrl),
+                shortLabel,
+                normalizedUrl
+            )
+        }
+
+        val records = buildStrictOrderedAlipayRecords(step1Url)
+        verifyStrictAlipayRecordOrderOrThrow(records)
+        val budget = NdefCapacityEstimator.estimateBudget(records)
+        AlipayRingBuildResult(
+            rawQrInput = cleanLink.ifBlank { cleanUid },
+            extractedCodeToken = tokenSummary,
+            extractedQrUrl = shortDisplay,
+            usedPrefixTemplate = "https://render.alipay.com/p/s/ulink/sn?s=dc&scheme=...",
+            usedBlueRingMerchantParam = "",
+            generatedOuterUrlOrScheme = step1Url,
+            targetAppPackage = ALIPAY_PACKAGE,
+            records = records,
+            totalType2Bytes = budget.type2TlvTotalBytes,
+            fitsNtag213 = budget.type2TlvTotalBytes <= 144,
+            fitsNtag215 = budget.type2TlvTotalBytes <= 504,
+            securityReminderZh = "已生成支付宝账号名片 / 直接加好友碰一下标签（关闭支付宝隐私设置中的「加我为朋友时需要验证」即可碰一下免验证秒加好友）。",
+            sceneType = AlipayTouchSceneType.ACCOUNT_QR_OR_ADD_FRIEND
+        )
+    }
+
+    /**
+     * 【碰一下取快递 (`EXPRESS_PICKUP`)】
+     * - 若用户用 NFC 读取了菜鸟驿站/丰巢/兔喜蓝环或扫了柜机取件二维码链接，原样无损封装至 `ulink/dc0`；
+     * - 若留空一键制作通用家门/玄关贴纸，默认直达支付宝「菜鸟裹裹查件与取件身份码」小程序 (`appId=2019010862863929`)！
+     */
+    fun buildExpressPickupRing(stationUrlOrScheme: String = ""): Result<AlipayRingBuildResult> = runCatching {
+        val trimmed = stationUrlOrScheme.trim()
+        val (step1Url, tokenLabel, innerSummary) = when {
+            trimmed.startsWith("https://render.alipay.com/p/s/ulink/", ignoreCase = true) ->
+                Triple(trimmed, "驿站实体蓝环克隆", trimmed)
+            trimmed.startsWith("alipay", ignoreCase = true) ->
+                Triple(wrapRawSchemeIntoUlink("dc0", trimmed), "快递取件Scheme", trimmed)
+            trimmed.isNotBlank() -> {
+                val url = ensureHttpsPrefix(trimmed)
+                Triple(wrapCodeContentIntoUlink("dc0", url), "驿站取件专贴", url)
+            }
+            else -> {
+                val cainiaoScheme = "alipays://platformapi/startapp?appId=2019010862863929"
+                Triple(wrapRawSchemeIntoUlink("dc0", cainiaoScheme), "菜鸟取件身份码", cainiaoScheme)
+            }
+        }
+        val records = buildStrictOrderedAlipayRecords(step1Url)
+        verifyStrictAlipayRecordOrderOrThrow(records)
+        val budget = NdefCapacityEstimator.estimateBudget(records)
+        AlipayRingBuildResult(
+            rawQrInput = trimmed.ifBlank { "菜鸟裹裹通用取件身份码" },
+            extractedCodeToken = tokenLabel,
+            extractedQrUrl = innerSummary,
+            usedPrefixTemplate = "https://render.alipay.com/p/s/ulink/dc0?s=dc&scheme=...",
+            usedBlueRingMerchantParam = "",
+            generatedOuterUrlOrScheme = step1Url,
+            targetAppPackage = ALIPAY_PACKAGE,
+            records = records,
+            totalType2Bytes = budget.type2TlvTotalBytes,
+            fitsNtag213 = budget.type2TlvTotalBytes <= 144,
+            fitsNtag215 = budget.type2TlvTotalBytes <= 504,
+            securityReminderZh = "已生成「碰一下取快递」标签：支持驿站实体小蓝环克隆或一碰秒开菜鸟待取包裹与取件码。",
+            sceneType = AlipayTouchSceneType.EXPRESS_PICKUP
+        )
+    }
+
+    /**
+     * 【碰一下点餐 (`FOOD_ORDERING` - 官方 `ulink/dc0` 通道)】
+     * 将餐厅桌贴二维码解析出的点餐链接（美团/饿了么/支付宝扫码点单/收银系统桌码 URL）通过 `dc0` 通道生成碰一下桌贴。
+     */
+    fun buildFoodOrderingRing(tableOrderQrUrl: String, tableRemark: String = ""): Result<AlipayRingBuildResult> = runCatching {
+        val trimmed = tableOrderQrUrl.trim()
+        require(trimmed.isNotBlank()) { "请扫描或粘贴餐桌点餐二维码链接" }
+        val step1Url = when {
+            trimmed.startsWith("https://render.alipay.com/p/s/ulink/", ignoreCase = true) -> trimmed
+            trimmed.startsWith("alipay", ignoreCase = true) -> wrapRawSchemeIntoUlink("dc0", trimmed)
+            else -> wrapCodeContentIntoUlink("dc0", ensureHttpsPrefix(trimmed))
+        }
+        val records = buildStrictOrderedAlipayRecords(step1Url)
+        verifyStrictAlipayRecordOrderOrThrow(records)
+        val budget = NdefCapacityEstimator.estimateBudget(records)
+        val label = if (tableRemark.isNotBlank()) "桌号:${tableRemark.trim()}" else "扫码点餐桌贴"
+        AlipayRingBuildResult(
+            rawQrInput = trimmed,
+            extractedCodeToken = label,
+            extractedQrUrl = trimmed,
+            usedPrefixTemplate = "https://render.alipay.com/p/s/ulink/dc0?s=dc&scheme=...",
+            usedBlueRingMerchantParam = "",
+            generatedOuterUrlOrScheme = step1Url,
+            targetAppPackage = ALIPAY_PACKAGE,
+            records = records,
+            totalType2Bytes = budget.type2TlvTotalBytes,
+            fitsNtag213 = budget.type2TlvTotalBytes <= 144,
+            fitsNtag215 = budget.type2TlvTotalBytes <= 504,
+            securityReminderZh = "已使用官方点餐通道 (ulink/dc0) 封装点餐桌码，顾客手机解锁碰一下直接进入对应桌号点单页！",
+            sceneType = AlipayTouchSceneType.FOOD_ORDERING
+        )
+    }
+
+    /**
+     * 【碰一下打开小程序 (`MINI_PROGRAM` - Scheme 协议引擎)】
+     * 支持：
+     * 1) 支付宝小程序：填写 16 位 `appId` + 可选页面路径 `page` + 可选启动参数 `query`，或直接粘贴 `alipays://platformapi/startapp?...`；
+     * 2) 微信小程序：粘贴 `weixin://dl/business/?t=...` URL Scheme 或 `#小程序://...` / `https://wxaurl.cn/...` 短链；
+     * 3) 任意第三方 App 小程序 / 自定义 Scheme + 可选包名 AAR。
+     */
+    fun buildMiniProgramTag(
+        platform: MiniProgramPlatformType,
+        appIdOrRawScheme: String,
+        pagePath: String = "",
+        queryParams: String = "",
+        customPackageOverride: String = ""
+    ): Result<AlipayRingBuildResult> = runCatching {
+        val raw = appIdOrRawScheme.trim()
+        require(raw.isNotBlank()) { "请输入小程序 AppId 或完整 URL Scheme 链接" }
+
+        when (platform) {
+            MiniProgramPlatformType.ALIPAY_MINI_APP -> {
+                val alipayScheme = if (raw.startsWith("alipay", ignoreCase = true)) {
+                    raw
+                } else if (raw.startsWith("http", ignoreCase = true)) {
+                    return@runCatching buildFoodOrderingRing(raw, "支付宝小程序").getOrThrow()
+                        .copy(sceneType = AlipayTouchSceneType.MINI_PROGRAM)
+                } else {
+                    buildString {
+                        append("alipays://platformapi/startapp?appId=")
+                        append(URLEncoder.encode(raw, "UTF-8"))
+                        if (pagePath.isNotBlank()) {
+                            append("&page=")
+                            append(URLEncoder.encode(pagePath.trim(), "UTF-8"))
+                        }
+                        if (queryParams.isNotBlank()) {
+                            append("&query=")
+                            append(URLEncoder.encode(queryParams.trim(), "UTF-8"))
+                        }
+                    }
+                }
+                val ulinkUrl = wrapRawSchemeIntoUlink("dc0", alipayScheme)
+                val records = buildStrictOrderedAlipayRecords(ulinkUrl)
+                verifyStrictAlipayRecordOrderOrThrow(records)
+                val budget = NdefCapacityEstimator.estimateBudget(records)
+                AlipayRingBuildResult(
+                    rawQrInput = alipayScheme,
+                    extractedCodeToken = "小程序:${raw.take(18)}",
+                    extractedQrUrl = alipayScheme,
+                    usedPrefixTemplate = "https://render.alipay.com/p/s/ulink/dc0?s=dc&scheme=...",
+                    usedBlueRingMerchantParam = "",
+                    generatedOuterUrlOrScheme = ulinkUrl,
+                    targetAppPackage = ALIPAY_PACKAGE,
+                    records = records,
+                    totalType2Bytes = budget.type2TlvTotalBytes,
+                    fitsNtag213 = budget.type2TlvTotalBytes <= 144,
+                    fitsNtag215 = budget.type2TlvTotalBytes <= 504,
+                    securityReminderZh = "已生成支付宝小程序碰一下标签（ulink + AAR 双保险，兼容安卓/鸿蒙/iOS）",
+                    sceneType = AlipayTouchSceneType.MINI_PROGRAM
+                )
+            }
+            MiniProgramPlatformType.WECHAT_MINI_APP, MiniProgramPlatformType.CUSTOM_SCHEME_MINI_APP -> {
+                val pkg = customPackageOverride.trim().ifBlank { platform.packageName }
+                val records = buildList {
+                    if (raw.startsWith("http://", true) || raw.startsWith("https://", true)) {
+                        add(NdefRecordModel.Url(raw))
+                        if (pkg.isNotBlank()) add(NdefRecordModel.AppLaunch(pkg, includeAar = true))
+                    } else {
+                        add(NdefRecordModel.AppLaunch(packageName = pkg, customSchemeUri = raw, includeAar = pkg.isNotBlank()))
+                    }
+                }
+                val budget = NdefCapacityEstimator.estimateBudget(records)
+                AlipayRingBuildResult(
+                    rawQrInput = raw,
+                    extractedCodeToken = platform.labelZh.substringBefore(" "),
+                    extractedQrUrl = raw,
+                    usedPrefixTemplate = "URI Scheme + AAR",
+                    usedBlueRingMerchantParam = "",
+                    generatedOuterUrlOrScheme = raw,
+                    targetAppPackage = pkg.ifBlank { "系统协议分发" },
+                    records = records,
+                    totalType2Bytes = budget.type2TlvTotalBytes,
+                    fitsNtag213 = budget.type2TlvTotalBytes <= 144,
+                    fitsNtag215 = budget.type2TlvTotalBytes <= 504,
+                    securityReminderZh = "已生成小程序 URL Scheme 直达标签（总计 ${budget.type2TlvTotalBytes} 字节）",
+                    sceneType = AlipayTouchSceneType.MINI_PROGRAM
+                )
+            }
+        }
+    }
+
+    /**
+     * 导出兼容第三方 **NFC Tools PRO** 的 `.json` 配置文件（支持导出单个码或像 AliPayNfcTagGenerator 一样同时导出 `[收款码, 红包码]` 双码数组！）
+     */
+    fun exportNfcToolsProProfileJson(builds: List<AlipayRingBuildResult>): String {
+        require(builds.isNotEmpty()) { "至少需要 1 个已构建标签才可导出" }
+        val dateFmt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US)
+        val nowStr = dateFmt.format(java.util.Date())
+        val itemsJson = builds.map { b ->
+            val cleanStripHttps = b.generatedOuterUrlOrScheme.removePrefix("https://").removePrefix("http://")
+            val name = "${b.sceneType.titleZh}_${b.extractedCodeToken.take(10)}"
+            """{"tag":{"profile":{"name":"$name","date":"$nowStr","length":2,"size":${b.totalType2Bytes},"data":[{"requestType":"2","field1":"$cleanStripHttps","field2":"1"},{"requestType":"3","field1":"${b.targetAppPackage}"}]}}}"""
+        }
+        return if (itemsJson.size == 1) itemsJson.first() else "[${itemsJson.joinToString(",")}]"
     }
 }

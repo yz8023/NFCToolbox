@@ -130,6 +130,16 @@ object CardProductClassifier {
         if (records.isEmpty()) {
             return evidence("AMIIBO_ENCRYPTED_OTHER", "L4-硬件密码结构层", "STD-L4-CRYPTO-FIGURINE", "NFC Forum Empty NDEF", "空 NDEF 记录集", 0.70)
         }
+        val first = records.first()
+        if (first is NdefRecordModel.WifiNetwork) {
+            return evidence("SOCIAL_WIFI_VCARD", "L3-NDEF标准类型层", "STD-L3-NDEF-SOCIAL-WIFI", "Wi-Fi Alliance WSC (application/vnd.wfa.wsc)", "命中标准二进制 Wi-Fi 一碰连配网凭证 (SSID=${first.ssid})", 0.99)
+        }
+        if (first is NdefRecordModel.ContactVCard) {
+            return evidence("SOCIAL_WIFI_VCARD", "L3-NDEF标准类型层", "STD-L3-NDEF-SOCIAL-WIFI", "RFC 6350 vCard 3.0 (text/vcard)", "命中标准电子名片记录 (${first.fullName})", 0.99)
+        }
+        if (first is NdefRecordModel.BluetoothPairing) {
+            return evidence("SOCIAL_WIFI_VCARD", "L3-NDEF标准类型层", "STD-L3-NDEF-SOCIAL-WIFI", "NFC Forum Bluetooth Secure Simple Pairing OOB", "命中蓝牙一碰快速配对记录 (${first.macAddress})", 0.99)
+        }
         if (AlipayTouchAndRingEngine.inspectExistingAlipayRing(records) != null) {
             return evidence("ALIPAY_TOUCH", "L2-生态特征层", "STD-L2-ALIPAY-RING", "Alipay Touch ulink + AAR Spec", "命中支付宝碰一下收款/小蓝环双记录特征", 0.99)
         }
@@ -144,7 +154,6 @@ object CardProductClassifier {
             return evidence("XIAOMI_ECOSYSTEM", "L2-生态特征层", "STD-L2-XIAOMI-ONEHOP", "Xiaomi MiConnect / HarmonyOS OneHop", "命中小米妙享碰一碰或华为一碰连专属协议记录", 0.98)
         }
 
-        val first = records.first()
         return when (first) {
             is NdefRecordModel.WifiNetwork ->
                 evidence("SOCIAL_WIFI_VCARD", "L3-NDEF标准类型层", "STD-L3-NDEF-SOCIAL-WIFI", "Wi-Fi Alliance WSC (application/vnd.wfa.wsc)", "命中标准二进制 Wi-Fi 一碰连配网凭证 (SSID=${first.ssid})", 0.99)
@@ -203,6 +212,123 @@ object CardProductClassifier {
 
     fun classifyNdefRecords(records: List<NdefRecordModel>): String =
         classifyNdefRecordsDetailed(records).categoryCode
+
+    /**
+     * 提取卡片最直观的「功能/内容语义主标题」与「次级内容摘要」：
+     * 让用户在读卡页与卡包页一眼看出「这张卡具体是干什么用的」（如 `Wi-Fi 一碰连 · Home_5G`、`支付宝碰一碰 · fkx...`），
+     * 而将底层芯片型号（如 `NXP NTAG215`）退居次要辅助信息。
+     */
+    fun deriveSemanticPrimaryTitle(report: TagInspectionReport): String {
+        val alias = report.cardAlias?.trim().orEmpty()
+        if (alias.isNotBlank()) return alias
+        report.transitCardInfo?.let { tc ->
+            return "${tc.cardBrandZh} (${tc.cityNameZh})".replace(" ()", "")
+        }
+        if (report.ndefRecords.isNotEmpty()) {
+            return deriveSemanticTitleFromNdef(report.ndefRecords)
+        }
+        val appHint = report.transitOrAppHintZh?.trim().orEmpty()
+        if (appHint.isNotBlank()) return appHint
+        val catEv = classifyInspectedReportDetailed(report)
+        return when (catEv.categoryCode) {
+            "ELEVATOR_CARD" -> "加密扇区门禁/梯控卡 (${report.uidHex.takeLast(4)})"
+            "ACCESS_DOOR" -> if (report.isEmptyCard) "空白/纯卡号门禁卡 (${report.uidHex.takeLast(4)})" else "高频 IC 门禁卡 (${report.uidHex.takeLast(4)})"
+            else -> catEv.categoryNameZh
+        }
+    }
+
+    fun deriveSemanticTitleFromNdef(records: List<NdefRecordModel>): String {
+        if (records.isEmpty()) return "空白 NDEF 标签"
+        val first = records.first()
+        if (first is NdefRecordModel.WifiNetwork) {
+            return "Wi-Fi 一碰连 · ${first.ssid.ifBlank { "隐藏网络" }}"
+        }
+        if (first is NdefRecordModel.ContactVCard) {
+            return "电子名片 · ${first.fullName.ifBlank { first.phone }}"
+        }
+        if (first is NdefRecordModel.BluetoothPairing) {
+            return "蓝牙配对 · ${first.deviceName.ifBlank { first.macAddress }}"
+        }
+        AlipayTouchAndRingEngine.inspectExistingAlipayRing(records)?.let { ali ->
+            val tokenSuffix = ali.extractedCodeToken.take(10).let { if (it.isNotBlank()) " · $it" else "" }
+            return "支付宝碰一碰收款$tokenSuffix"
+        }
+        return when (first) {
+            is NdefRecordModel.PlainText -> "文本贴 · ${first.text.lineSequence().firstOrNull().orEmpty().take(18)}"
+            is NdefRecordModel.Url -> {
+                val host = runCatching { java.net.URI(first.url).host }.getOrNull().orEmpty().removePrefix("www.")
+                "网页直达 · ${host.ifBlank { first.url.take(22) }}"
+            }
+            is NdefRecordModel.SmartPoster -> "智能海报 · ${first.title.ifBlank { first.uri.take(18) }}"
+            is NdefRecordModel.PhoneCall -> "一碰拨号 · ${first.phoneNumber}"
+            is NdefRecordModel.Sms -> "一碰短信 · ${first.phoneNumber}"
+            is NdefRecordModel.Email -> "一碰邮件 · ${first.to}"
+            is NdefRecordModel.GeoLocation -> "位置坐标 · ${first.label.ifBlank { "${first.latitude},${first.longitude}" }}"
+            is NdefRecordModel.MapNavigation -> "${first.mapVendor.labelZh}导航 · ${first.destinationName}"
+            is NdefRecordModel.EmergencyContact -> "紧急联系卡 · ${first.contactName}"
+            is NdefRecordModel.SearchEngine -> "${first.engine.labelZh}搜索 · ${first.keyword}"
+            is NdefRecordModel.VideoLink -> "${first.platformHint}视频 · ${first.url.take(20)}"
+            is NdefRecordModel.AudioLink -> "音乐播放 · ${first.titleHint}"
+            is NdefRecordModel.AppLaunch -> {
+                val pkg = first.packageName
+                val friendlyApp = when {
+                    pkg.contains("cloudmusic", true) -> "网易云音乐唱片贴"
+                    pkg.contains("qqmusic", true) -> "QQ音乐唱片贴"
+                    pkg.contains("luna", true) -> "汽水音乐唱片贴"
+                    pkg.contains("sgame", true) -> "启动王者荣耀"
+                    pkg.contains("yuanshen", true) || pkg.contains("genshin", true) -> "启动原神"
+                    pkg.contains("bilibili", true) -> "启动哔哩哔哩"
+                    pkg.contains("xingin", true) -> "启动小红书"
+                    pkg.contains("mm", true) && pkg.contains("tencent", true) -> "启动微信"
+                    pkg.contains("AlipayGphone", true) -> "启动支付宝"
+                    else -> "应用直达 · ${pkg.substringAfterLast('.')}"
+                }
+                friendlyApp
+            }
+            is NdefRecordModel.CustomLocationUri -> {
+                val u = first.uri
+                when {
+                    u.startsWith("nfctoolbox://task/", true) -> "自动化场景 · ${u.substringAfterLast('/')}"
+                    first.remark.isNotBlank() -> first.remark
+                    else -> "快捷指令 · ${u.substringBefore("://")}://"
+                }
+            }
+            is NdefRecordModel.ExternalType -> {
+                if (first.domain.equals("nfctoolbox.cn", true) && first.type.equals("encnote", true)) {
+                    val hint = cn.nfctoolbox.cardops.EncryptedNdefNoteCodec.extractPublicHint(first).orEmpty()
+                    if (hint.isNotBlank()) "AES-256 私密胶囊 · $hint" else "AES-256 私密胶囊"
+                } else if (first.type.contains("xiaomi", true) || first.domain.contains("xiaomi", true)) {
+                    "小米妙享碰一碰贴"
+                } else {
+                    "扩展协议标签 · ${first.type}"
+                }
+            }
+            is NdefRecordModel.MimeMedia -> {
+                if (first.mimeType.contains("xiaomi", true)) "小米碰一碰生态贴"
+                else "媒体数据贴 · ${first.mimeType}"
+            }
+            is NdefRecordModel.Empty -> "空白 NDEF 标签"
+            else -> first.categoryTitleZh
+        }
+    }
+
+    fun deriveSemanticSubtitle(report: TagInspectionReport): String {
+        val chipBrief = "${report.cardModelDetailZh} · ${report.memoryInfo.usedBytes}/${report.memoryInfo.usableBytes}B"
+        report.transitCardInfo?.let { tc ->
+            return "卡号 ${tc.cardNumber} · 余额 ${tc.balanceYuanFormatted} · ${report.cardModelDetailZh}"
+        }
+        if (report.ndefRecords.isNotEmpty()) {
+            val first = report.ndefRecords.first()
+            val contentSummary = when (first) {
+                is NdefRecordModel.WifiNetwork ->
+                    "热点 ${first.ssid} (${if (first.password.isBlank()) "开放免密" else first.authType.name})"
+                is NdefRecordModel.PlainText -> first.text.take(36)
+                else -> first.summaryZh.take(40)
+            }
+            return "$contentSummary · $chipBrief"
+        }
+        return "${report.cardModelDetailZh} (${report.manufacturerNameZh}) · SAK=${report.sakHex ?: "--"}"
+    }
 
     private fun evidence(
         categoryCode: String,
@@ -304,33 +430,129 @@ class HistoryAndTemplateRepository(private val db: AppDatabase) {
         if (categoryCode.isNullOrBlank() || categoryCode == "ALL") readHistoryFlow
         else db.readHistoryDao().observeByCategory(categoryCode)
 
+    fun normalizeUid(uid: String): String =
+        uid.trim().uppercase().replace(" ", "").replace(":", "").replace("-", "")
+
     suspend fun recordTagRead(report: TagInspectionReport, initialRemark: String = "", overrideCategoryCode: String? = null): Long {
         val autoCategory = overrideCategoryCode ?: CardProductClassifier.classifyInspectedReport(report)
-        return db.readHistoryDao().insert(
-            ReadHistoryEntity(
+        val normUid = normalizeUid(report.uidHex).ifBlank { report.uidHex }
+        val existing = if (normUid.isNotBlank()) db.readHistoryDao().findByUid(normUid) else emptyList()
+        val aliasEntity = if (normUid.isNotBlank()) db.cardAliasDao().findByUid(normUid) else null
+        val encodedJson = json.encodeToString(report)
+
+        if (existing.isEmpty()) {
+            return db.readHistoryDao().insert(
+                ReadHistoryEntity(
+                    timestampMs = report.timestampMs,
+                    uidHex = normUid,
+                    cardTypeZh = report.cardModelDetailZh,
+                    categoryCode = autoCategory,
+                    remark = initialRemark.ifBlank { aliasEntity?.aliasName.orEmpty() },
+                    fullReportJson = encodedJson
+                )
+            )
+        } else {
+            val primary = existing.first()
+            // 若旧备注并非自动生成的过期协议名（例如原卡从支付宝改写为 Wi-Fi 后不再保留旧自动标题），才保留用户自定义备注
+            val preservedUserRemark = when {
+                initialRemark.isNotBlank() -> initialRemark
+                !aliasEntity?.aliasName.isNullOrBlank() -> aliasEntity!!.aliasName
+                primary.remark.isNotBlank() &&
+                    !(primary.categoryCode == "ALIPAY_TOUCH" && autoCategory != "ALIPAY_TOUCH" && primary.remark.contains("支付宝")) -> primary.remark
+                else -> ""
+            }
+            db.readHistoryDao().updateMergedRecord(
+                id = primary.id,
                 timestampMs = report.timestampMs,
-                uidHex = report.uidHex,
                 cardTypeZh = report.cardModelDetailZh,
                 categoryCode = autoCategory,
-                remark = initialRemark,
-                fullReportJson = json.encodeToString(report)
+                remark = preservedUserRemark,
+                fullReportJson = encodedJson
             )
-        )
+            if (existing.size > 1) {
+                db.readHistoryDao().deleteByIds(existing.drop(1).map { it.id })
+            }
+            return primary.id
+        }
     }
 
-    /** 将外接读卡器读出的 125~500kHz 低频 ID 卡自动归类为 `LF_ID_ACCESS` 并归档入统一读取历史库 */
+    /** 将外接读卡器读出的 125~500kHz 低频 ID 卡自动归类为 `LF_ID_ACCESS` 并按卡号去重归档入统一读取历史库 */
     suspend fun recordLfIdRead(lf: LfIdCardScanResult, readerNameZh: String = "", initialRemark: String = ""): Long {
         val ev = CardProductClassifier.classifyLfIdCardDetailed(lf)
-        return db.readHistoryDao().insert(
-            ReadHistoryEntity(
+        val normUid = normalizeUid(lf.idHex).ifBlank { lf.idHex }
+        val defaultRemark = initialRemark.ifBlank {
+            "10位喷码=${lf.idDecimal10D} · 韦根=${lf.wiegand26Formatted}" + if (readerNameZh.isNotBlank()) " · 外设=$readerNameZh" else ""
+        }
+        val existing = if (normUid.isNotBlank()) db.readHistoryDao().findByUid(normUid) else emptyList()
+        val encodedJson = json.encodeToString(lf)
+        return if (existing.isEmpty()) {
+            db.readHistoryDao().insert(
+                ReadHistoryEntity(
+                    timestampMs = System.currentTimeMillis(),
+                    uidHex = normUid,
+                    cardTypeZh = "${lf.format.labelZh} (${lf.frequencyKhz}kHz)",
+                    categoryCode = ev.categoryCode,
+                    remark = defaultRemark,
+                    fullReportJson = encodedJson
+                )
+            )
+        } else {
+            val primary = existing.first()
+            db.readHistoryDao().updateMergedRecord(
+                id = primary.id,
                 timestampMs = System.currentTimeMillis(),
-                uidHex = lf.idHex,
                 cardTypeZh = "${lf.format.labelZh} (${lf.frequencyKhz}kHz)",
                 categoryCode = ev.categoryCode,
-                remark = initialRemark.ifBlank { "10位喷码=${lf.idDecimal10D} · 韦根=${lf.wiegand26Formatted}" + if (readerNameZh.isNotBlank()) " · 外设=$readerNameZh" else "" },
-                fullReportJson = json.encodeToString(lf)
+                remark = primary.remark.ifBlank { defaultRemark },
+                fullReportJson = encodedJson
             )
-        )
+            if (existing.size > 1) {
+                db.readHistoryDao().deleteByIds(existing.drop(1).map { it.id })
+            }
+            primary.id
+        }
+    }
+
+    /** 一键扫描并合并卡包中存量的同 UID 重复记录，返回清理掉的重复条数 */
+    suspend fun deduplicateAllReadHistoryByUid(): Int {
+        val all = db.readHistoryDao().listAll()
+        if (all.size <= 1) return 0
+        var removedCount = 0
+        val byNormUid = all.groupBy { normalizeUid(it.uidHex) }
+        for ((normUid, group) in byNormUid) {
+            if (normUid.isBlank() || group.size <= 1) continue
+            val sorted = group.sortedByDescending { it.timestampMs }
+            val newest = sorted.first()
+            val mergedRemark = sorted.firstNotNullOfOrNull { it.remark.takeIf { r -> r.isNotBlank() } }.orEmpty()
+            if (newest.uidHex != normUid || newest.remark != mergedRemark) {
+                db.readHistoryDao().updateFullRecord(
+                    id = newest.id,
+                    uidHex = normUid,
+                    cardTypeZh = newest.cardTypeZh,
+                    remark = mergedRemark,
+                    fullReportJson = newest.fullReportJson
+                )
+            }
+            val dupIds = sorted.drop(1).map { it.id }
+            db.readHistoryDao().deleteByIds(dupIds)
+            removedCount += dupIds.size
+        }
+        return removedCount
+    }
+
+    suspend fun deleteReadHistoryBatch(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        db.readHistoryDao().deleteByIds(ids)
+    }
+
+    suspend fun updateReadCategoryBatch(ids: List<Long>, categoryCode: String) {
+        if (ids.isEmpty()) return
+        db.readHistoryDao().updateCategoryBatch(ids, categoryCode)
+    }
+
+    suspend fun exportSelectedReadHistory(ids: List<Long>, format: HistoryExportFormat): String {
+        val items = if (ids.isEmpty()) db.readHistoryDao().listAll() else db.readHistoryDao().listByIds(ids)
+        return HistoryFormatter.exportReadHistory(items, format)
     }
 
     suspend fun updateReadRemark(id: Long, remark: String) =

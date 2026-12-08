@@ -118,7 +118,10 @@ object NdefCodec {
             if (!model.customSchemeUri.isNullOrBlank()) {
                 add(buildUriRecord(model.customSchemeUri))
             }
-            if (model.includeAar || model.customSchemeUri.isNullOrBlank()) {
+            if (!model.fallbackDownloadUrl.isNullOrBlank()) {
+                add(buildUriRecord(model.fallbackDownloadUrl.trim()))
+            }
+            if (model.includeAar || (model.customSchemeUri.isNullOrBlank() && model.fallbackDownloadUrl.isNullOrBlank())) {
                 add(
                     RawNdefRecord(
                         tnf = TNF_EXTERNAL_TYPE,

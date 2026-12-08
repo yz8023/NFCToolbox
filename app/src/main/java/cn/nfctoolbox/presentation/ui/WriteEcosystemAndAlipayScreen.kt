@@ -29,9 +29,12 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import cn.nfctoolbox.domain.AlipayTagLockPolicy
 import cn.nfctoolbox.domain.AlipayTouchAndRingEngine
+import cn.nfctoolbox.domain.AlipayTouchSceneType
 import cn.nfctoolbox.domain.DeviceLocationFetcher
+import cn.nfctoolbox.domain.MiniProgramPlatformType
 import cn.nfctoolbox.domain.ParkingMoveCardConfig
 import cn.nfctoolbox.domain.QrBarcodeGenerator
+import cn.nfctoolbox.domain.SocialCardPlatform
 import cn.nfctoolbox.domain.VinylWriteStyle
 import cn.nfctoolbox.model.*
 import cn.nfctoolbox.presentation.ActiveTagMode
@@ -63,9 +66,22 @@ fun AlipayBlueRingScreen(
 ) {
     val context = LocalContext.current
     val colors = ZeroTheme.colors
+    var sceneType by remember {
+        mutableStateOf(uiState.latestAlipayRingBuild?.sceneType ?: AlipayTouchSceneType.TAP_PAYMENT)
+    }
     var rawQrInput by remember {
         mutableStateOf(uiState.latestAlipayRingBuild?.rawQrInput.orEmpty())
     }
+    var includeNotTagForPay by remember { mutableStateOf(true) }
+    var directUserId2088 by remember { mutableStateOf("") }
+    var directLoginAccount by remember { mutableStateOf("") }
+    var tableNumberRemark by remember { mutableStateOf("") }
+    var miniPlatform by remember { mutableStateOf(MiniProgramPlatformType.ALIPAY_MINI_APP) }
+    var miniAppIdOrScheme by remember { mutableStateOf("") }
+    var miniPagePath by remember { mutableStateOf("") }
+    var miniQueryParams by remember { mutableStateOf("") }
+    var miniCustomPackage by remember { mutableStateOf("") }
+
     var showCustomTemplatePanel by remember { mutableStateOf(false) }
     var customPrefix by remember(uiState.alipayBlueRingTemplate.prefixTemplateUrl) {
         mutableStateOf(uiState.alipayBlueRingTemplate.prefixTemplateUrl)
@@ -76,27 +92,64 @@ fun AlipayBlueRingScreen(
     var lockPolicy by remember { mutableStateOf(uiState.pendingAlipayLockPolicy) }
     var pwd4Hex by remember { mutableStateOf(uiState.pendingAlipayPassword4Hex) }
 
+    val triggerBuildByCurrentScene: (String) -> Unit = { scannedOrTyped ->
+        val res = when (sceneType) {
+            AlipayTouchSceneType.TAP_PAYMENT -> {
+                if (showCustomTemplatePanel || uiState.alipayBlueRingTemplate.blueRingMerchantParam.isNotBlank()) {
+                    AlipayTouchAndRingEngine.buildAlipayRingFromInput(
+                        rawQrUrlOrCode = scannedOrTyped,
+                        templateConfig = uiState.alipayBlueRingTemplate
+                    )
+                } else {
+                    AlipayTouchAndRingEngine.buildTapPaymentWithOption(
+                        rawPaymentQrOrCode = scannedOrTyped,
+                        includeNotTag = includeNotTagForPay
+                    )
+                }
+            }
+            AlipayTouchSceneType.RED_PACKET ->
+                AlipayTouchAndRingEngine.buildRedPacketRingFromInput(scannedOrTyped)
+            AlipayTouchSceneType.ACCOUNT_QR_OR_ADD_FRIEND ->
+                AlipayTouchAndRingEngine.buildAccountOrAddFriendRing(
+                    qrOrProfileLink = scannedOrTyped,
+                    directUserId2088 = directUserId2088,
+                    directLoginId = directLoginAccount
+                )
+            AlipayTouchSceneType.EXPRESS_PICKUP ->
+                AlipayTouchAndRingEngine.buildExpressPickupRing(scannedOrTyped)
+            AlipayTouchSceneType.FOOD_ORDERING ->
+                AlipayTouchAndRingEngine.buildFoodOrderingRing(scannedOrTyped, tableNumberRemark)
+            AlipayTouchSceneType.MINI_PROGRAM ->
+                AlipayTouchAndRingEngine.buildMiniProgramTag(
+                    platform = miniPlatform,
+                    appIdOrRawScheme = miniAppIdOrScheme.ifBlank { scannedOrTyped },
+                    pagePath = miniPagePath,
+                    queryParams = miniQueryParams,
+                    customPackageOverride = miniCustomPackage
+                )
+        }
+        viewModel.applyAlipaySceneBuildResult(res, lockPolicy, pwd4Hex)
+    }
+
     val qrCameraScannerLauncher = rememberLauncherForActivityResult(
         contract = ScanContract()
     ) { result ->
         val contents = result.contents?.trim()
         if (!contents.isNullOrBlank()) {
             rawQrInput = contents
-            viewModel.buildAlipayRingFromInput(
-                rawQrUrlOrCode = contents,
-                lockPolicy = lockPolicy,
-                password4Hex = pwd4Hex
-            )
-            Toast.makeText(context, "已扫码识别收钱码并自动生成待写标签！请直接贴空白卡写入", Toast.LENGTH_LONG).show()
+            if (sceneType == AlipayTouchSceneType.MINI_PROGRAM) miniAppIdOrScheme = contents
+            triggerBuildByCurrentScene(contents)
+            Toast.makeText(context, "已扫码识别「${sceneType.titleZh}」并自动生成待写标签！请贴空白卡写入", Toast.LENGTH_LONG).show()
         }
     }
 
     val launchCameraQrScan = {
         val options = ScanOptions().apply {
+            setCaptureActivity(cn.nfctoolbox.presentation.PortraitToggleCaptureActivity::class.java)
             setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-            setPrompt("请将支付宝「收钱码」对准取景框，识别后自动生成碰一碰标签")
+            setPrompt("请将「${sceneType.titleZh}」二维码对准取景框（右上角可切换横竖屏与补光灯）")
             setBeepEnabled(true)
-            setOrientationLocked(false)
+            setOrientationLocked(true)
         }
         qrCameraScannerLauncher.launch(options)
     }
@@ -107,7 +160,7 @@ fun AlipayBlueRingScreen(
         if (granted) {
             launchCameraQrScan()
         } else {
-            Toast.makeText(context, "需要相机权限以直接扫描收钱码，您也可选择相册图片识别", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "需要相机权限以直接扫描二维码，您也可选择相册图片识别", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -120,11 +173,15 @@ fun AlipayBlueRingScreen(
                     BitmapFactory.decodeStream(stream)
                 }
             }.getOrNull()?.let { bmp ->
-                viewModel.decodeAlipayQrBitmapAndPrepareRing(
-                    qrBitmap = bmp,
-                    lockPolicy = lockPolicy,
-                    password4Hex = pwd4Hex
-                )
+                AlipayTouchAndRingEngine.decodeQrFromBitmap(bmp).onSuccess { decoded ->
+                    rawQrInput = decoded
+                    if (sceneType == AlipayTouchSceneType.MINI_PROGRAM) {
+                        miniAppIdOrScheme = decoded
+                    }
+                    triggerBuildByCurrentScene(decoded)
+                }.onFailure { e ->
+                    Toast.makeText(context, "图片二维码解析失败：${e.message}", Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
@@ -136,10 +193,11 @@ fun AlipayBlueRingScreen(
     ) {
         item {
             SkeuomorphicNfcCard(
-                title = "支付宝碰一碰 · 小蓝环收款贴引擎",
-                uidFormatted = uiState.latestAlipayRingBuild?.extractedCodeToken?.ifBlank { "等待扫码或选图导入收钱码..." } ?: "等待扫码或选图导入收钱码...",
+                title = "支付宝碰一下 · 全场景全能制作台",
+                uidFormatted = uiState.latestAlipayRingBuild?.extractedCodeToken?.ifBlank { "收钱码 · 红包码 · 加好友 · 取快递 · 点餐 · 小程序" }
+                    ?: "收钱码 · 红包码 · 加好友 · 取快递 · 点餐 · 小程序",
                 categoryCode = "ALIPAY_TOUCH",
-                subtitle = "模板来源：${uiState.alipayBlueRingTemplate.sourceDescriptionZh}\n双步保序锁定：① render.alipay.com 链接 -> ② ${AlipayTouchAndRingEngine.ALIPAY_PACKAGE}",
+                subtitle = "当前模式：${sceneType.titleZh} (${sceneType.badgeZh})\n双记录保序锁定：① render.alipay.com/ulink 或直达协议 -> ② 目标客户端包名 AAR",
                 extraBadgeRight = if (uiState.activeMode == ActiveTagMode.WRITE_ALIPAY_TOUCH_TAG) "贴卡即写!" else "离线本地处理"
             )
         }
@@ -148,80 +206,241 @@ fun AlipayBlueRingScreen(
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionHeader(
-                        title = "第 1 步：扫码或选图提取收钱码（自动生成待写标签）",
-                        subtitle = "全程本地离线解析，不经过任何第三方服务器",
-                        icon = Icons.Outlined.QrCodeScanner
+                        title = "选择「碰一下」业务场景",
+                        subtitle = sceneType.descriptionZh,
+                        icon = Icons.Outlined.Payments
                     )
-
-                    Button(
-                        onClick = {
-                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-                                launchCameraQrScan()
-                            } else {
-                                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                            }
-                        },
-                        variant = ButtonVariant.Primary,
-                        minHeight = 48.dp,
-                        modifier = Modifier.fillMaxWidth()
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("相机直接扫「收钱码」一键生成标签", fontWeight = FontWeight.Bold)
+                        AlipayTouchSceneType.entries.forEach { sc ->
+                            ZeroSelectableChip(
+                                label = sc.titleZh,
+                                selected = sceneType == sc,
+                                onClick = { sceneType = sc }
+                            )
+                        }
                     }
 
+                    HorizontalDivider()
+
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                                    launchCameraQrScan()
+                                } else {
+                                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                }
+                            },
+                            variant = ButtonVariant.Primary,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("相机扫码识别", fontWeight = FontWeight.Bold)
+                        }
                         Button(
                             onClick = { pickImageLauncher.launch("image/*") },
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("相册选收钱码")
-                        }
-                        Button(
-                            onClick = { viewModel.startReadPhysicalBlueRingMode() },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Outlined.Nfc, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("贴实体蓝环取参")
+                            Spacer(Modifier.width(4.dp))
+                            Text("相册选二维码")
                         }
                     }
 
-                    TextField(
-                        value = rawQrInput,
-                        onValueChange = { rawQrInput = it },
-                        label = "或粘贴支付宝收钱码链接 / fkx... 纯码值",
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = {
-                                viewModel.buildAlipayRingFromInput(
-                                    rawQrUrlOrCode = rawQrInput,
-                                    lockPolicy = lockPolicy,
-                                    password4Hex = pwd4Hex
+                    when (sceneType) {
+                        AlipayTouchSceneType.TAP_PAYMENT -> {
+                            TextField(
+                                value = rawQrInput,
+                                onValueChange = { rawQrInput = it },
+                                label = "支付宝收钱码链接 (https://qr.alipay.com/fkx...) 或纯码值",
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            ZeroBoolCheckbox(
+                                checked = includeNotTagForPay,
+                                onCheckedChange = { includeNotTagForPay = it },
+                                label = "附带碰一下专属标识 (?noT=ntagtqp) — 未开通官方碰一下若报错请取消勾选"
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { viewModel.startReadPhysicalBlueRingMode() },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Outlined.Nfc, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("贴实体蓝环取参")
+                                }
+                                TextButton(
+                                    text = if (showCustomTemplatePanel) "收起商家参数" else "商家蓝环参数",
+                                    onClick = { showCustomTemplatePanel = !showCustomTemplatePanel }
                                 )
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Outlined.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("手动解析生成")
+                            }
                         }
-                        TextButton(
-                            text = if (showCustomTemplatePanel) "收起商家参数" else "商家蓝环参数",
-                            onClick = { showCustomTemplatePanel = !showCustomTemplatePanel }
-                        )
+
+                        AlipayTouchSceneType.RED_PACKET -> {
+                            AccentBanner(
+                                text = "红包码协议说明（对齐 AliPayNfcTagGenerator）：\n" +
+                                    "• 路由通道：render.alipay.com/p/s/ulink/nrps + ?noT=ntagtqp\n" +
+                                    "• 请扫描官方物料附赠的 23 位纸质红包码（qr.alipay.com/[23位小写字母数字]）；App 内保存的 30 位电子红包码不支持碰一下 nrps 通道。"
+                            )
+                            TextField(
+                                value = rawQrInput,
+                                onValueChange = { rawQrInput = it },
+                                label = "纸质红包码链接 (https://qr.alipay.com/23位码) 或纯码值",
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
+                        AlipayTouchSceneType.ACCOUNT_QR_OR_ADD_FRIEND -> {
+                            Text(
+                                text = "方式 A：直接用上方「相机扫码 / 相册选图」识别您的支付宝【个人名片二维码】，碰一下即打开您的主页加好友；\n方式 B：填写 2088 开头的 16 位 UserId，生成 appId=20000186 直接加好友协议！",
+                                style = ZeroTheme.typography.caption,
+                                color = colors.contentMuted
+                            )
+                            TextField(
+                                value = rawQrInput,
+                                onValueChange = { rawQrInput = it },
+                                label = "方式 A：支付宝个人二维码链接 (如 https://qr.alipay.com/... 或 u.alipay.com/...)",
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextField(
+                                    value = directUserId2088,
+                                    onValueChange = { directUserId2088 = it },
+                                    label = "方式 B：支付宝 2088 UserId (选填)",
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextField(
+                                    value = directLoginAccount,
+                                    onValueChange = { directLoginAccount = it },
+                                    label = "支付宝手机号/邮箱 (选填)",
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+
+                        AlipayTouchSceneType.EXPRESS_PICKUP -> {
+                            Text(
+                                text = "• 留空直接点击生成：制作通用「碰一下打开菜鸟裹裹取件码/身份码」贴纸（可贴玄关或手机壳）；\n• 扫码或贴驿站蓝环：克隆特定菜鸟驿站 / 丰巢快递柜 / 兔喜驿站碰一下取快递链接。",
+                                style = ZeroTheme.typography.caption,
+                                color = colors.contentMuted
+                            )
+                            TextField(
+                                value = rawQrInput,
+                                onValueChange = { rawQrInput = it },
+                                label = "驿站/快递柜取件链接或蓝环链接（留空则生成通用菜鸟取件身份码贴）",
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Button(
+                                onClick = { viewModel.startReadPhysicalBlueRingMode() },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Outlined.Nfc, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("NFC 贴驿站小蓝环直接提取克隆")
+                            }
+                        }
+
+                        AlipayTouchSceneType.FOOD_ORDERING -> {
+                            Text(
+                                text = "扫描餐厅桌面上的点餐二维码（支持支付宝扫码点单、美团/饿了么/收银系统桌码），自动封装进官方 ulink/dc0 点餐通道：",
+                                style = ZeroTheme.typography.caption,
+                                color = colors.contentMuted
+                            )
+                            TextField(
+                                value = rawQrInput,
+                                onValueChange = { rawQrInput = it },
+                                label = "餐桌点餐二维码解析出的完整 URL 链接",
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            TextField(
+                                value = tableNumberRemark,
+                                onValueChange = { tableNumberRemark = it },
+                                label = "桌号备注（选填，如 A08 桌）",
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
+                        AlipayTouchSceneType.MINI_PROGRAM -> {
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                MiniProgramPlatformType.entries.forEach { mp ->
+                                    ZeroSelectableChip(
+                                        label = mp.labelZh.substringBefore(" "),
+                                        selected = miniPlatform == mp,
+                                        onClick = { miniPlatform = mp }
+                                    )
+                                }
+                            }
+                            TextField(
+                                value = miniAppIdOrScheme,
+                                onValueChange = { miniAppIdOrScheme = it },
+                                label = when (miniPlatform) {
+                                    MiniProgramPlatformType.ALIPAY_MINI_APP -> "支付宝 16 位小程序 AppId (如 202100...) 或完整 alipays:// 链接"
+                                    MiniProgramPlatformType.WECHAT_MINI_APP -> "微信小程序 Scheme (weixin://dl/business/?t=...) 或短链"
+                                    MiniProgramPlatformType.CUSTOM_SCHEME_MINI_APP -> "任意小程序/App 完整 URL Scheme (如 snssdk1128://microapp?...)"
+                                },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            if (miniPlatform == MiniProgramPlatformType.ALIPAY_MINI_APP && !miniAppIdOrScheme.startsWith("alipay", true)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextField(
+                                        value = miniPagePath,
+                                        onValueChange = { miniPagePath = it },
+                                        label = "页面路径 page (选填，如 pages/index/index)",
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextField(
+                                        value = miniQueryParams,
+                                        onValueChange = { miniQueryParams = it },
+                                        label = "启动参数 query (选填，如 storeId=1)",
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                            if (miniPlatform == MiniProgramPlatformType.CUSTOM_SCHEME_MINI_APP) {
+                                TextField(
+                                    value = miniCustomPackage,
+                                    onValueChange = { miniCustomPackage = it },
+                                    label = "宿主应用包名 AAR (选填，如 com.ss.android.ugc.aweme)",
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+
+                    Button(
+                        onClick = { triggerBuildByCurrentScene(rawQrInput) },
+                        variant = ButtonVariant.Primary,
+                        minHeight = 46.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Outlined.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("生成「${sceneType.titleZh}」待写标签", fontWeight = FontWeight.Bold)
                     }
 
                     if (showCustomTemplatePanel) {
                         HorizontalDivider()
                         Text(
-                            "商家高级配置（无实体蓝环保持默认即可；若有实体蓝环，点击上方「贴实体蓝环取参」即可自动填入商家参数）：",
+                            "商家高级配置（无实体蓝环保持默认即可；若有实体蓝环，点击「贴实体蓝环取参」自动填入商家参数）：",
                             style = ZeroTheme.typography.caption,
                             color = colors.contentMuted
                         )
@@ -270,21 +489,19 @@ fun AlipayBlueRingScreen(
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SectionHeader(
-                            title = "第 2 步：已生成双步标签载荷（直接贴空白卡即可写入！）",
+                            title = "已生成「${buildRes.sceneType.titleZh}」载荷（直接贴空白卡写入！）",
                             subtitle = "总占用 ${buildRes.totalType2Bytes} 字节 · NTAG215=${if (buildRes.fitsNtag215) "完美支持✓" else "超限"} · NTAG213=${if (buildRes.fitsNtag213) "可装入✓" else "推荐 NTAG215/M1"}",
                             icon = Icons.AutoMirrored.Outlined.FactCheck
                         )
-                        CopyableParamRow("① 提取纯收款码参数 (Code Token)", buildRes.extractedCodeToken)
-                        CopyableParamRow("② 归一化短收款码链接", buildRes.extractedQrUrl)
-                        CopyableParamRow("③ 第 1 步写入完整跳转 URL (Record #0, MB=1)", buildRes.generatedOuterUrlOrScheme)
-                        CopyableParamRow("④ 第 2 步写入目标应用包名 AAR (Record #1, ME=1)", buildRes.targetAppPackage)
+                        buildRes.validationWarningZh?.let { warn ->
+                            AccentBanner(text = warn)
+                        }
+                        CopyableParamRow("① 场景标识 / 提取参数", buildRes.extractedCodeToken)
+                        CopyableParamRow("② 内部目标链接 / Scheme", buildRes.extractedQrUrl)
+                        CopyableParamRow("③ 第 1 步写入外层 URI (Record #0, MB=1)", buildRes.generatedOuterUrlOrScheme)
+                        CopyableParamRow("④ 第 2 步写入目标包名 AAR (Record #1, ME=1)", buildRes.targetAppPackage)
 
-                        AccentBanner(
-                            text = "严格双步骤写入顺序守卫（已进入贴卡即写就绪态）\n" +
-                                "Step 1 [Record 0] -> URI: https://render.alipay.com/p/s/ulink/sn?...\n" +
-                                "Step 2 [Record 1] -> AAR: com.eg.android.AlipayGphone\n" +
-                                "写后自动执行字节级回读比对，防顺序颠倒与截断！"
-                        )
+                        AccentBanner(text = buildRes.securityReminderZh)
 
                         Text("可选写后防篡改策略：", style = ZeroTheme.typography.label, fontWeight = FontWeight.Bold)
                         AlipayTagLockPolicy.entries.forEach { policy ->
@@ -293,11 +510,7 @@ fun AlipayBlueRingScreen(
                                 selected = lockPolicy == policy,
                                 onClick = {
                                     lockPolicy = policy
-                                    viewModel.buildAlipayRingFromInput(
-                                        rawQrUrlOrCode = buildRes.rawQrInput,
-                                        lockPolicy = policy,
-                                        password4Hex = pwd4Hex
-                                    )
+                                    viewModel.applyAlipaySceneBuildResult(Result.success(buildRes), policy, pwd4Hex)
                                 }
                             )
                         }
@@ -306,11 +519,7 @@ fun AlipayBlueRingScreen(
                                 value = pwd4Hex,
                                 onValueChange = {
                                     pwd4Hex = it
-                                    viewModel.buildAlipayRingFromInput(
-                                        rawQrUrlOrCode = buildRes.rawQrInput,
-                                        lockPolicy = lockPolicy,
-                                        password4Hex = it
-                                    )
+                                    viewModel.applyAlipaySceneBuildResult(Result.success(buildRes), lockPolicy, it)
                                 },
                                 label = "自定义 8 位十六进制保护密码（0 内置默认密码）",
                                 singleLine = true,
@@ -331,6 +540,13 @@ fun AlipayBlueRingScreen(
                             TextButton(
                                 text = "本机自刷实测",
                                 onClick = { viewModel.executeSelfTapOnThisPhone(context, buildRes.records) }
+                            )
+                            TextButton(
+                                text = "复制PRO配置",
+                                onClick = {
+                                    val jsonStr = AlipayTouchAndRingEngine.exportNfcToolsProProfileJson(listOf(buildRes))
+                                    copyTextToClipboard(context, "NFC Tools PRO JSON", jsonStr, "已复制兼容 NFC Tools PRO 的 JSON 配置")
+                                }
                             )
                         }
                     }
@@ -550,11 +766,40 @@ private fun CleanCategorizedEcosystemSubScreen(
     var capsulePwd by remember { mutableStateOf("") }
     var capsuleHint by remember { mutableStateOf("应急备忘私密胶囊") }
 
+    var nfcNoteText by remember { mutableStateOf("") }
+
+    var selectedSocialPlatform by remember { mutableStateOf(SocialCardPlatform.XIAOHONGSHU_HOME) }
+    var socialInput by remember { mutableStateOf("") }
+    var socialPreferScheme by remember { mutableStateOf(true) }
+
+    var appPkgInput by remember { mutableStateOf("") }
+    var appDisplayNameInput by remember { mutableStateOf("") }
+    var appFallbackDownloadUrl by remember { mutableStateOf("") }
+    var appOptionalScheme by remember { mutableStateOf("") }
+    var showInstalledAppPicker by remember { mutableStateOf(false) }
+
+    var quickMiniPlatform by remember { mutableStateOf(MiniProgramPlatformType.ALIPAY_MINI_APP) }
+    var quickMiniAppIdOrScheme by remember { mutableStateOf("") }
+    var quickMiniPage by remember { mutableStateOf("") }
+    var quickMiniQuery by remember { mutableStateOf("") }
+
     val presetsByCategory = remember(viewModel.chinaLifestylePresets) {
         viewModel.chinaLifestylePresets.groupBy { it.categoryZh }
     }
     var selectedPresetCat by remember(presetsByCategory) {
         mutableStateOf(presetsByCategory.keys.firstOrNull().orEmpty())
+    }
+
+    if (showInstalledAppPicker) {
+        InstalledAppPickerDialog(
+            onDismiss = { showInstalledAppPicker = false },
+            onAppSelected = { picked ->
+                appPkgInput = picked.packageName
+                appDisplayNameInput = picked.appName
+                showInstalledAppPicker = false
+                Toast.makeText(context, "已选应用：${picked.appName} (${picked.packageName})", Toast.LENGTH_SHORT).show()
+            }
+        )
     }
 
     LazyColumn(
@@ -566,9 +811,9 @@ private fun CleanCategorizedEcosystemSubScreen(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 HeroWorkbenchCard(
                     modifier = Modifier.weight(1f),
-                    title = "支付宝碰一碰",
-                    subtitle = "相机扫收钱码直写 · 实体小蓝环取参",
-                    badge = "扫码即生",
+                    title = "支付宝碰一下",
+                    subtitle = "支付·红包·加好友·取快递·点餐·小程序",
+                    badge = "全场景6合1",
                     icon = Icons.Outlined.Payments,
                     accentPrimary = true,
                     onClick = { onOpenSubTool(SubToolRoute.ALIPAY_BLUE_RING) }
@@ -805,6 +1050,249 @@ private fun CleanCategorizedEcosystemSubScreen(
             )
         }
 
+        // 1. 碰一碰社交 & 音乐人个人主页名片（覆盖小红书/微博/B站/快手/QQ音乐/网易云/酷狗&概念版/汽水/波点）
+        item {
+            ExpandableMakerCard(
+                title = "碰一碰名片（社交与音乐人主页直达）",
+                subtitle = "支持小红书、微博、B站、快手、QQ音乐、网易云、酷狗/酷狗概念版歌手主页、汽水音乐、波点音乐",
+                icon = Icons.Outlined.FolderShared,
+                expanded = expandedToolPanel == "SOCIAL_CARD",
+                onToggle = { expandedToolPanel = if (expandedToolPanel == "SOCIAL_CARD") null else "SOCIAL_CARD" }
+            ) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SocialCardPlatform.entries.forEach { pf ->
+                        ZeroSelectableChip(
+                            label = pf.titleZh,
+                            selected = selectedSocialPlatform == pf,
+                            onClick = { selectedSocialPlatform = pf }
+                        )
+                    }
+                }
+                TextField(
+                    value = socialInput,
+                    onValueChange = { socialInput = it },
+                    label = selectedSocialPlatform.idLabelZh,
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = "示例格式：${selectedSocialPlatform.placeholderZh}",
+                    style = ZeroTheme.typography.caption,
+                    fontSize = 11.sp,
+                    color = colors.contentMuted
+                )
+                ZeroBoolCheckbox(
+                    checked = socialPreferScheme,
+                    onCheckedChange = { socialPreferScheme = it },
+                    label = "优先转换原生直达 Scheme（碰一碰免浏览器中转直接进 App 主页）"
+                )
+                Button(
+                    onClick = {
+                        viewModel.prepareSocialHomepageBusinessCard(
+                            platform = selectedSocialPlatform,
+                            rawUrlOrIdInput = socialInput,
+                            preferDirectScheme = socialPreferScheme,
+                            includeTargetAppAar = true
+                        )
+                    },
+                    variant = ButtonVariant.Primary,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Outlined.Nfc, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("生成「${selectedSocialPlatform.titleZh}」碰一碰名片")
+                }
+            }
+        }
+
+        // 2. 打开应用程序（支持浏览本机应用图标搜索 + 未安装自动跳补充下载链接）
+        item {
+            ExpandableMakerCard(
+                title = "打开应用程序（支持本机应用图标搜索 + 备用下载链接）",
+                subtitle = "已安装直接拉起 App；未安装时自动跳转到您补充的下载链接（不再失效报错）",
+                icon = Icons.Outlined.Apps,
+                expanded = expandedToolPanel == "LAUNCH_APP_PRO",
+                onToggle = { expandedToolPanel = if (expandedToolPanel == "LAUNCH_APP_PRO") null else "LAUNCH_APP_PRO" }
+            ) {
+                Button(
+                    onClick = { showInstalledAppPicker = true },
+                    variant = ButtonVariant.Primary,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Outlined.Apps, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (appDisplayNameInput.isNotBlank()) "已选本机应用：$appDisplayNameInput（点击重选）"
+                        else "查看并搜索本机已安装应用（显示图标）"
+                    )
+                }
+                TextField(
+                    value = appPkgInput,
+                    onValueChange = { appPkgInput = it },
+                    label = "目标应用包名 PackageName (如 com.tencent.tmgp.sgame)",
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                TextField(
+                    value = appFallbackDownloadUrl,
+                    onValueChange = { appFallbackDownloadUrl = it },
+                    label = "未安装时跳转的下载链接 (选填，如官网APK下载页 / 应用商店HTTPS链接)",
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                TextField(
+                    value = appOptionalScheme,
+                    onValueChange = { appOptionalScheme = it },
+                    label = "指定页面 DeepLink Scheme (选填)",
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = "原理说明：当填写了补充下载链接时，采用「Record 0 下载链接 + Record 1 应用包名 AAR」标准组合——手机已安装该应用时由 AAR 拦截并直接打开应用；手机未安装该应用时自动打开补充下载页！",
+                    style = ZeroTheme.typography.caption,
+                    fontSize = 11.sp,
+                    color = colors.contentMuted
+                )
+                Button(
+                    onClick = {
+                        val pkg = appPkgInput.trim()
+                        if (pkg.isBlank()) {
+                            Toast.makeText(context, "请先选择本机应用或输入包名", Toast.LENGTH_SHORT).show()
+                        } else {
+                            viewModel.prepareWriteRecords(
+                                listOf(
+                                    NdefRecordModel.AppLaunch(
+                                        packageName = pkg,
+                                        customSchemeUri = appOptionalScheme.trim().ifBlank { null },
+                                        includeAar = true,
+                                        fallbackDownloadUrl = appFallbackDownloadUrl.trim().ifBlank { null },
+                                        appDisplayName = appDisplayNameInput
+                                    )
+                                )
+                            )
+                        }
+                    },
+                    variant = ButtonVariant.Primary,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Outlined.Nfc, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("生成打开应用标签")
+                }
+            }
+        }
+
+        // 3. 碰一下打开小程序 (Scheme 快捷直写)
+        item {
+            ExpandableMakerCard(
+                title = "碰一下打开小程序（支付宝 / 微信 / 通用 Scheme）",
+                subtitle = "输入小程序 AppId + 页面路径或 URL Scheme，一碰直达指定小程序页面",
+                icon = Icons.Outlined.IntegrationInstructions,
+                expanded = expandedToolPanel == "MINI_PROGRAM_QUICK",
+                onToggle = { expandedToolPanel = if (expandedToolPanel == "MINI_PROGRAM_QUICK") null else "MINI_PROGRAM_QUICK" }
+            ) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    MiniProgramPlatformType.entries.forEach { mp ->
+                        ZeroSelectableChip(
+                            label = mp.labelZh.substringBefore(" "),
+                            selected = quickMiniPlatform == mp,
+                            onClick = { quickMiniPlatform = mp }
+                        )
+                    }
+                }
+                TextField(
+                    value = quickMiniAppIdOrScheme,
+                    onValueChange = { quickMiniAppIdOrScheme = it },
+                    label = when (quickMiniPlatform) {
+                        MiniProgramPlatformType.ALIPAY_MINI_APP -> "支付宝小程序 16 位 AppId 或完整 alipays:// 链接"
+                        MiniProgramPlatformType.WECHAT_MINI_APP -> "微信小程序 Scheme (weixin://dl/business/?t=...) 或短链"
+                        MiniProgramPlatformType.CUSTOM_SCHEME_MINI_APP -> "小程序完整 URL Scheme"
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (quickMiniPlatform == MiniProgramPlatformType.ALIPAY_MINI_APP && !quickMiniAppIdOrScheme.startsWith("alipay", true)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextField(
+                            value = quickMiniPage,
+                            onValueChange = { quickMiniPage = it },
+                            label = "页面路径 page (选填)",
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextField(
+                            value = quickMiniQuery,
+                            onValueChange = { quickMiniQuery = it },
+                            label = "参数 query (选填)",
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                Button(
+                    onClick = {
+                        val res = AlipayTouchAndRingEngine.buildMiniProgramTag(
+                            platform = quickMiniPlatform,
+                            appIdOrRawScheme = quickMiniAppIdOrScheme,
+                            pagePath = quickMiniPage,
+                            queryParams = quickMiniQuery
+                        )
+                        viewModel.applyAlipaySceneBuildResult(res)
+                    },
+                    variant = ButtonVariant.Primary,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Outlined.Nfc, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("生成小程序碰一下标签")
+                }
+            }
+        }
+
+        // 4. NFC 留言贴（实时自动识别当前芯片容量 + NTAG213/215/216 精确可写汉字预估）
+        item {
+            ExpandableMakerCard(
+                title = "NFC 留言贴（芯片字节与可写字数智能测算）",
+                subtitle = "自动感知已读卡片容量，实时显示 NTAG213 / NTAG215 / NTAG216 大约可写汉字与剩余字节",
+                icon = Icons.Outlined.EditNote,
+                expanded = expandedToolPanel == "NFC_TEXT_NOTE",
+                onToggle = { expandedToolPanel = if (expandedToolPanel == "NFC_TEXT_NOTE") null else "NFC_TEXT_NOTE" }
+            ) {
+                TextField(
+                    value = nfcNoteText,
+                    onValueChange = { nfcNoteText = it },
+                    label = "输入留言文字、祝福语、物品标签或备忘内容 (UTF-8)",
+                    maxLines = 6,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                NfcTextMessageCapacityBar(
+                    text = nfcNoteText,
+                    latestReport = uiState.latestReport
+                )
+                Button(
+                    onClick = {
+                        if (nfcNoteText.isBlank()) {
+                            Toast.makeText(context, "请输入留言文本内容", Toast.LENGTH_SHORT).show()
+                        } else {
+                            viewModel.prepareWriteRecords(listOf(NdefRecordModel.PlainText(nfcNoteText)))
+                        }
+                    },
+                    variant = ButtonVariant.Primary,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Outlined.Nfc, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("生成 NFC 留言并准备贴卡写入")
+                }
+            }
+        }
+
         item {
             ExpandableMakerCard(
                 title = "音乐黑胶唱片墙 & 36+ App 分享链接转直达",
@@ -938,11 +1426,20 @@ private fun CleanCategorizedEcosystemSubScreen(
             ) {
                 TextField(capsuleHint, { capsuleHint = it }, label = "公开提示语（不含机密）", singleLine = true, modifier = Modifier.fillMaxWidth())
                 TextField(capsulePlain, { capsulePlain = it }, label = "加密私密正文", maxLines = 3, modifier = Modifier.fillMaxWidth())
-                TextField(capsulePwd, { capsulePwd = it }, label = "解密口令（至少 4 位）", singleLine = true, modifier = Modifier.fillMaxWidth())
+                TextField(capsulePwd, { capsulePwd = it }, label = "解密口令（任意长度字符/数字均可）", singleLine = true, modifier = Modifier.fillMaxWidth())
                 TextButton(
-                    text = "加密封装并准备写卡",
+                    text = if (uiState.busy) "正在加密封装..." else "加密封装并准备写卡",
                     variant = ButtonVariant.Primary,
-                    onClick = { viewModel.prepareEncryptedSecretCapsuleWrite(capsulePlain, capsulePwd, capsuleHint) },
+                    enabled = !uiState.busy,
+                    onClick = {
+                        viewModel.prepareEncryptedSecretCapsuleWrite(
+                            secretPlainText = capsulePlain,
+                            password = capsulePwd,
+                            publicHintZh = capsuleHint
+                        ) { toastMsg ->
+                            Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -1107,10 +1604,23 @@ private fun StandardNdefComposerSubScreen(
     var f2 by remember { mutableStateOf("") }
     var f3 by remember { mutableStateOf("") }
     var f4 by remember { mutableStateOf("") }
+    var showComposerAppPicker by remember { mutableStateOf(false) }
     var locationUseGeoStandard by remember { mutableStateOf(true) }
     var draftRecords by remember { mutableStateOf(uiState.pendingWriteRecords) }
     var templateSaveName by remember { mutableStateOf("") }
     var composerAutoWriteOnFetch by remember { mutableStateOf(false) }
+
+    if (showComposerAppPicker) {
+        InstalledAppPickerDialog(
+            onDismiss = { showComposerAppPicker = false },
+            onAppSelected = { picked ->
+                f1 = picked.packageName
+                f4 = picked.appName
+                showComposerAppPicker = false
+                Toast.makeText(context, "已填入应用：${picked.appName}", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
 
     val composerLocPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -1189,7 +1699,8 @@ private fun StandardNdefComposerSubScreen(
 
                     when (recordTypeIdx) {
                         0 -> {
-                            TextField(f1, { f1 = it }, label = "文本内容 (UTF-8)", modifier = Modifier.fillMaxWidth())
+                            TextField(f1, { f1 = it }, label = "文本 / NFC 留言内容 (UTF-8)", maxLines = 5, modifier = Modifier.fillMaxWidth())
+                            NfcTextMessageCapacityBar(text = f1, latestReport = uiState.latestReport)
                         }
                         1 -> {
                             TextField(f1, { f1 = it }, label = "完整 URL (如 https://...)", singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -1205,7 +1716,17 @@ private fun StandardNdefComposerSubScreen(
                             TextField(f4, { f4 = it }, label = "职位/邮箱 (选填)", singleLine = true, modifier = Modifier.fillMaxWidth())
                         }
                         4 -> {
+                            Button(
+                                onClick = { showComposerAppPicker = true },
+                                variant = ButtonVariant.Secondary,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Outlined.Apps, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (f4.isNotBlank()) "已选应用：$f4（点击重选本机应用）" else "浏览并选择本机已安装应用（显示图标）")
+                            }
                             TextField(f1, { f1 = it }, label = "Android 应用包名 (如 com.tencent.tmgp.sgame)", singleLine = true, modifier = Modifier.fillMaxWidth())
+                            TextField(f3, { f3 = it }, label = "未安装时跳转的补充下载链接 (选填，如 https://...)", singleLine = true, modifier = Modifier.fillMaxWidth())
                             TextField(f2, { f2 = it }, label = "自定义 DeepLink Scheme (选填)", singleLine = true, modifier = Modifier.fillMaxWidth())
                         }
                         5 -> {
@@ -1276,7 +1797,13 @@ private fun StandardNdefComposerSubScreen(
                                         NdefRecordModel.ContactVCard(fullName = it, phone = f2, organization = f3, title = f4, isBusinessCard = true)
                                     }
                                     4 -> f1.takeIf { it.isNotBlank() }?.let {
-                                        NdefRecordModel.AppLaunch(it.trim(), f2.trim().ifBlank { null }, true)
+                                        NdefRecordModel.AppLaunch(
+                                            packageName = it.trim(),
+                                            customSchemeUri = f2.trim().ifBlank { null },
+                                            includeAar = true,
+                                            fallbackDownloadUrl = f3.trim().ifBlank { null },
+                                            appDisplayName = f4
+                                        )
                                     }
                                     5 -> f1.takeIf { it.isNotBlank() }?.let { NdefRecordModel.PhoneCall(it.trim()) }
                                     6 -> f1.takeIf { it.isNotBlank() }?.let { NdefRecordModel.Sms(it.trim(), f2) }

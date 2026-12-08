@@ -28,7 +28,6 @@ import kotlin.Unit;
 import kotlin.coroutines.Continuation;
 import kotlinx.coroutines.flow.Flow;
 
-
 @SuppressWarnings({"unchecked", "deprecation"})
 public final class EmulationCardSlotDao_Impl implements EmulationCardSlotDao {
   private final RoomDatabase __db;
@@ -47,7 +46,7 @@ public final class EmulationCardSlotDao_Impl implements EmulationCardSlotDao {
       @Override
       @NonNull
       protected String createQuery() {
-        return "INSERT OR REPLACE INTO `emulation_card_slots` (`id`,`slotName`,`uidHex`,`categoryCode`,`sakByte`,`hceNdefHex`,`isActive`,`createdAtMs`) VALUES (nullif(?, 0),?,?,?,?,?,?,?)";
+        return "INSERT OR REPLACE INTO `emulation_card_slots` (`id`,`slotName`,`uidHex`,`categoryCode`,`sakByte`,`hceNdefHex`,`fullReportJson`,`ndefRecordsJson`,`isActive`,`createdAtMs`) VALUES (nullif(?, 0),?,?,?,?,?,?,?,?,?)";
       }
 
       @Override
@@ -59,33 +58,32 @@ public final class EmulationCardSlotDao_Impl implements EmulationCardSlotDao {
         statement.bindString(4, entity.getCategoryCode());
         statement.bindLong(5, entity.getSakByte());
         statement.bindString(6, entity.getHceNdefHex());
+        statement.bindString(7, entity.getFullReportJson());
+        statement.bindString(8, entity.getNdefRecordsJson());
         final int _tmp = entity.isActive() ? 1 : 0;
-        statement.bindLong(7, _tmp);
-        statement.bindLong(8, entity.getCreatedAtMs());
+        statement.bindLong(9, _tmp);
+        statement.bindLong(10, entity.getCreatedAtMs());
       }
     };
     this.__preparedStmtOfDeactivateAll = new SharedSQLiteStatement(__db) {
       @Override
       @NonNull
       public String createQuery() {
-        final String _query = "UPDATE emulation_card_slots SET isActive = 0";
-        return _query;
+        return "UPDATE emulation_card_slots SET isActive = 0";
       }
     };
     this.__preparedStmtOfActivateById = new SharedSQLiteStatement(__db) {
       @Override
       @NonNull
       public String createQuery() {
-        final String _query = "UPDATE emulation_card_slots SET isActive = 1 WHERE id = ?";
-        return _query;
+        return "UPDATE emulation_card_slots SET isActive = 1 WHERE id = ?";
       }
     };
     this.__preparedStmtOfDeleteById = new SharedSQLiteStatement(__db) {
       @Override
       @NonNull
       public String createQuery() {
-        final String _query = "DELETE FROM emulation_card_slots WHERE id = ?";
-        return _query;
+        return "DELETE FROM emulation_card_slots WHERE id = ?";
       }
     };
   }
@@ -206,6 +204,31 @@ public final class EmulationCardSlotDao_Impl implements EmulationCardSlotDao {
     }, $completion);
   }
 
+  private EmulationCardSlotEntity readRow(final Cursor _cursor) {
+    final int _cursorIndexOfId = CursorUtil.getColumnIndexOrThrow(_cursor, "id");
+    final int _cursorIndexOfSlotName = CursorUtil.getColumnIndexOrThrow(_cursor, "slotName");
+    final int _cursorIndexOfUidHex = CursorUtil.getColumnIndexOrThrow(_cursor, "uidHex");
+    final int _cursorIndexOfCategoryCode = CursorUtil.getColumnIndexOrThrow(_cursor, "categoryCode");
+    final int _cursorIndexOfSakByte = CursorUtil.getColumnIndexOrThrow(_cursor, "sakByte");
+    final int _cursorIndexOfHceNdefHex = CursorUtil.getColumnIndexOrThrow(_cursor, "hceNdefHex");
+    final int _cursorIndexOfFullReportJson = CursorUtil.getColumnIndex(_cursor, "fullReportJson");
+    final int _cursorIndexOfNdefRecordsJson = CursorUtil.getColumnIndex(_cursor, "ndefRecordsJson");
+    final int _cursorIndexOfIsActive = CursorUtil.getColumnIndexOrThrow(_cursor, "isActive");
+    final int _cursorIndexOfCreatedAtMs = CursorUtil.getColumnIndexOrThrow(_cursor, "createdAtMs");
+
+    final long _tmpId = _cursor.getLong(_cursorIndexOfId);
+    final String _tmpSlotName = _cursor.getString(_cursorIndexOfSlotName);
+    final String _tmpUidHex = _cursor.getString(_cursorIndexOfUidHex);
+    final String _tmpCategoryCode = _cursor.getString(_cursorIndexOfCategoryCode);
+    final int _tmpSakByte = _cursor.getInt(_cursorIndexOfSakByte);
+    final String _tmpHceNdefHex = _cursor.getString(_cursorIndexOfHceNdefHex);
+    final String _tmpFullReportJson = (_cursorIndexOfFullReportJson == -1 || _cursor.isNull(_cursorIndexOfFullReportJson)) ? "" : _cursor.getString(_cursorIndexOfFullReportJson);
+    final String _tmpNdefRecordsJson = (_cursorIndexOfNdefRecordsJson == -1 || _cursor.isNull(_cursorIndexOfNdefRecordsJson)) ? "" : _cursor.getString(_cursorIndexOfNdefRecordsJson);
+    final boolean _tmpIsActive = _cursor.getInt(_cursorIndexOfIsActive) != 0;
+    final long _tmpCreatedAtMs = _cursor.getLong(_cursorIndexOfCreatedAtMs);
+    return new EmulationCardSlotEntity(_tmpId, _tmpSlotName, _tmpUidHex, _tmpCategoryCode, _tmpSakByte, _tmpHceNdefHex, _tmpFullReportJson, _tmpNdefRecordsJson, _tmpIsActive, _tmpCreatedAtMs);
+  }
+
   @Override
   public Flow<List<EmulationCardSlotEntity>> observeAll() {
     final String _sql = "SELECT * FROM emulation_card_slots ORDER BY id ASC";
@@ -216,37 +239,9 @@ public final class EmulationCardSlotDao_Impl implements EmulationCardSlotDao {
       public List<EmulationCardSlotEntity> call() throws Exception {
         final Cursor _cursor = DBUtil.query(__db, _statement, false, null);
         try {
-          final int _cursorIndexOfId = CursorUtil.getColumnIndexOrThrow(_cursor, "id");
-          final int _cursorIndexOfSlotName = CursorUtil.getColumnIndexOrThrow(_cursor, "slotName");
-          final int _cursorIndexOfUidHex = CursorUtil.getColumnIndexOrThrow(_cursor, "uidHex");
-          final int _cursorIndexOfCategoryCode = CursorUtil.getColumnIndexOrThrow(_cursor, "categoryCode");
-          final int _cursorIndexOfSakByte = CursorUtil.getColumnIndexOrThrow(_cursor, "sakByte");
-          final int _cursorIndexOfHceNdefHex = CursorUtil.getColumnIndexOrThrow(_cursor, "hceNdefHex");
-          final int _cursorIndexOfIsActive = CursorUtil.getColumnIndexOrThrow(_cursor, "isActive");
-          final int _cursorIndexOfCreatedAtMs = CursorUtil.getColumnIndexOrThrow(_cursor, "createdAtMs");
           final List<EmulationCardSlotEntity> _result = new ArrayList<EmulationCardSlotEntity>(_cursor.getCount());
           while (_cursor.moveToNext()) {
-            final EmulationCardSlotEntity _item;
-            final long _tmpId;
-            _tmpId = _cursor.getLong(_cursorIndexOfId);
-            final String _tmpSlotName;
-            _tmpSlotName = _cursor.getString(_cursorIndexOfSlotName);
-            final String _tmpUidHex;
-            _tmpUidHex = _cursor.getString(_cursorIndexOfUidHex);
-            final String _tmpCategoryCode;
-            _tmpCategoryCode = _cursor.getString(_cursorIndexOfCategoryCode);
-            final int _tmpSakByte;
-            _tmpSakByte = _cursor.getInt(_cursorIndexOfSakByte);
-            final String _tmpHceNdefHex;
-            _tmpHceNdefHex = _cursor.getString(_cursorIndexOfHceNdefHex);
-            final boolean _tmpIsActive;
-            final int _tmp;
-            _tmp = _cursor.getInt(_cursorIndexOfIsActive);
-            _tmpIsActive = _tmp != 0;
-            final long _tmpCreatedAtMs;
-            _tmpCreatedAtMs = _cursor.getLong(_cursorIndexOfCreatedAtMs);
-            _item = new EmulationCardSlotEntity(_tmpId,_tmpSlotName,_tmpUidHex,_tmpCategoryCode,_tmpSakByte,_tmpHceNdefHex,_tmpIsActive,_tmpCreatedAtMs);
-            _result.add(_item);
+            _result.add(readRow(_cursor));
           }
           return _result;
         } finally {
@@ -265,45 +260,16 @@ public final class EmulationCardSlotDao_Impl implements EmulationCardSlotDao {
   public Flow<List<EmulationCardSlotEntity>> observeByCategory(final String categoryCode) {
     final String _sql = "SELECT * FROM emulation_card_slots WHERE categoryCode = ? ORDER BY id ASC";
     final RoomSQLiteQuery _statement = RoomSQLiteQuery.acquire(_sql, 1);
-    int _argIndex = 1;
-    _statement.bindString(_argIndex, categoryCode);
+    _statement.bindString(1, categoryCode);
     return CoroutinesRoom.createFlow(__db, false, new String[] {"emulation_card_slots"}, new Callable<List<EmulationCardSlotEntity>>() {
       @Override
       @NonNull
       public List<EmulationCardSlotEntity> call() throws Exception {
         final Cursor _cursor = DBUtil.query(__db, _statement, false, null);
         try {
-          final int _cursorIndexOfId = CursorUtil.getColumnIndexOrThrow(_cursor, "id");
-          final int _cursorIndexOfSlotName = CursorUtil.getColumnIndexOrThrow(_cursor, "slotName");
-          final int _cursorIndexOfUidHex = CursorUtil.getColumnIndexOrThrow(_cursor, "uidHex");
-          final int _cursorIndexOfCategoryCode = CursorUtil.getColumnIndexOrThrow(_cursor, "categoryCode");
-          final int _cursorIndexOfSakByte = CursorUtil.getColumnIndexOrThrow(_cursor, "sakByte");
-          final int _cursorIndexOfHceNdefHex = CursorUtil.getColumnIndexOrThrow(_cursor, "hceNdefHex");
-          final int _cursorIndexOfIsActive = CursorUtil.getColumnIndexOrThrow(_cursor, "isActive");
-          final int _cursorIndexOfCreatedAtMs = CursorUtil.getColumnIndexOrThrow(_cursor, "createdAtMs");
           final List<EmulationCardSlotEntity> _result = new ArrayList<EmulationCardSlotEntity>(_cursor.getCount());
           while (_cursor.moveToNext()) {
-            final EmulationCardSlotEntity _item;
-            final long _tmpId;
-            _tmpId = _cursor.getLong(_cursorIndexOfId);
-            final String _tmpSlotName;
-            _tmpSlotName = _cursor.getString(_cursorIndexOfSlotName);
-            final String _tmpUidHex;
-            _tmpUidHex = _cursor.getString(_cursorIndexOfUidHex);
-            final String _tmpCategoryCode;
-            _tmpCategoryCode = _cursor.getString(_cursorIndexOfCategoryCode);
-            final int _tmpSakByte;
-            _tmpSakByte = _cursor.getInt(_cursorIndexOfSakByte);
-            final String _tmpHceNdefHex;
-            _tmpHceNdefHex = _cursor.getString(_cursorIndexOfHceNdefHex);
-            final boolean _tmpIsActive;
-            final int _tmp;
-            _tmp = _cursor.getInt(_cursorIndexOfIsActive);
-            _tmpIsActive = _tmp != 0;
-            final long _tmpCreatedAtMs;
-            _tmpCreatedAtMs = _cursor.getLong(_cursorIndexOfCreatedAtMs);
-            _item = new EmulationCardSlotEntity(_tmpId,_tmpSlotName,_tmpUidHex,_tmpCategoryCode,_tmpSakByte,_tmpHceNdefHex,_tmpIsActive,_tmpCreatedAtMs);
-            _result.add(_item);
+            _result.add(readRow(_cursor));
           }
           return _result;
         } finally {
@@ -329,37 +295,9 @@ public final class EmulationCardSlotDao_Impl implements EmulationCardSlotDao {
       public List<EmulationCardSlotEntity> call() throws Exception {
         final Cursor _cursor = DBUtil.query(__db, _statement, false, null);
         try {
-          final int _cursorIndexOfId = CursorUtil.getColumnIndexOrThrow(_cursor, "id");
-          final int _cursorIndexOfSlotName = CursorUtil.getColumnIndexOrThrow(_cursor, "slotName");
-          final int _cursorIndexOfUidHex = CursorUtil.getColumnIndexOrThrow(_cursor, "uidHex");
-          final int _cursorIndexOfCategoryCode = CursorUtil.getColumnIndexOrThrow(_cursor, "categoryCode");
-          final int _cursorIndexOfSakByte = CursorUtil.getColumnIndexOrThrow(_cursor, "sakByte");
-          final int _cursorIndexOfHceNdefHex = CursorUtil.getColumnIndexOrThrow(_cursor, "hceNdefHex");
-          final int _cursorIndexOfIsActive = CursorUtil.getColumnIndexOrThrow(_cursor, "isActive");
-          final int _cursorIndexOfCreatedAtMs = CursorUtil.getColumnIndexOrThrow(_cursor, "createdAtMs");
           final List<EmulationCardSlotEntity> _result = new ArrayList<EmulationCardSlotEntity>(_cursor.getCount());
           while (_cursor.moveToNext()) {
-            final EmulationCardSlotEntity _item;
-            final long _tmpId;
-            _tmpId = _cursor.getLong(_cursorIndexOfId);
-            final String _tmpSlotName;
-            _tmpSlotName = _cursor.getString(_cursorIndexOfSlotName);
-            final String _tmpUidHex;
-            _tmpUidHex = _cursor.getString(_cursorIndexOfUidHex);
-            final String _tmpCategoryCode;
-            _tmpCategoryCode = _cursor.getString(_cursorIndexOfCategoryCode);
-            final int _tmpSakByte;
-            _tmpSakByte = _cursor.getInt(_cursorIndexOfSakByte);
-            final String _tmpHceNdefHex;
-            _tmpHceNdefHex = _cursor.getString(_cursorIndexOfHceNdefHex);
-            final boolean _tmpIsActive;
-            final int _tmp;
-            _tmp = _cursor.getInt(_cursorIndexOfIsActive);
-            _tmpIsActive = _tmp != 0;
-            final long _tmpCreatedAtMs;
-            _tmpCreatedAtMs = _cursor.getLong(_cursorIndexOfCreatedAtMs);
-            _item = new EmulationCardSlotEntity(_tmpId,_tmpSlotName,_tmpUidHex,_tmpCategoryCode,_tmpSakByte,_tmpHceNdefHex,_tmpIsActive,_tmpCreatedAtMs);
-            _result.add(_item);
+            _result.add(readRow(_cursor));
           }
           return _result;
         } finally {
@@ -381,39 +319,34 @@ public final class EmulationCardSlotDao_Impl implements EmulationCardSlotDao {
       public EmulationCardSlotEntity call() throws Exception {
         final Cursor _cursor = DBUtil.query(__db, _statement, false, null);
         try {
-          final int _cursorIndexOfId = CursorUtil.getColumnIndexOrThrow(_cursor, "id");
-          final int _cursorIndexOfSlotName = CursorUtil.getColumnIndexOrThrow(_cursor, "slotName");
-          final int _cursorIndexOfUidHex = CursorUtil.getColumnIndexOrThrow(_cursor, "uidHex");
-          final int _cursorIndexOfCategoryCode = CursorUtil.getColumnIndexOrThrow(_cursor, "categoryCode");
-          final int _cursorIndexOfSakByte = CursorUtil.getColumnIndexOrThrow(_cursor, "sakByte");
-          final int _cursorIndexOfHceNdefHex = CursorUtil.getColumnIndexOrThrow(_cursor, "hceNdefHex");
-          final int _cursorIndexOfIsActive = CursorUtil.getColumnIndexOrThrow(_cursor, "isActive");
-          final int _cursorIndexOfCreatedAtMs = CursorUtil.getColumnIndexOrThrow(_cursor, "createdAtMs");
-          final EmulationCardSlotEntity _result;
           if (_cursor.moveToFirst()) {
-            final long _tmpId;
-            _tmpId = _cursor.getLong(_cursorIndexOfId);
-            final String _tmpSlotName;
-            _tmpSlotName = _cursor.getString(_cursorIndexOfSlotName);
-            final String _tmpUidHex;
-            _tmpUidHex = _cursor.getString(_cursorIndexOfUidHex);
-            final String _tmpCategoryCode;
-            _tmpCategoryCode = _cursor.getString(_cursorIndexOfCategoryCode);
-            final int _tmpSakByte;
-            _tmpSakByte = _cursor.getInt(_cursorIndexOfSakByte);
-            final String _tmpHceNdefHex;
-            _tmpHceNdefHex = _cursor.getString(_cursorIndexOfHceNdefHex);
-            final boolean _tmpIsActive;
-            final int _tmp;
-            _tmp = _cursor.getInt(_cursorIndexOfIsActive);
-            _tmpIsActive = _tmp != 0;
-            final long _tmpCreatedAtMs;
-            _tmpCreatedAtMs = _cursor.getLong(_cursorIndexOfCreatedAtMs);
-            _result = new EmulationCardSlotEntity(_tmpId,_tmpSlotName,_tmpUidHex,_tmpCategoryCode,_tmpSakByte,_tmpHceNdefHex,_tmpIsActive,_tmpCreatedAtMs);
-          } else {
-            _result = null;
+            return readRow(_cursor);
           }
-          return _result;
+          return null;
+        } finally {
+          _cursor.close();
+          _statement.release();
+        }
+      }
+    }, $completion);
+  }
+
+  @Override
+  public Object findByUid(final String uidHex, final Continuation<? super EmulationCardSlotEntity> $completion) {
+    final String _sql = "SELECT * FROM emulation_card_slots WHERE uidHex = ? LIMIT 1";
+    final RoomSQLiteQuery _statement = RoomSQLiteQuery.acquire(_sql, 1);
+    _statement.bindString(1, uidHex);
+    final CancellationSignal _cancellationSignal = DBUtil.createCancellationSignal();
+    return CoroutinesRoom.execute(__db, false, _cancellationSignal, new Callable<EmulationCardSlotEntity>() {
+      @Override
+      @Nullable
+      public EmulationCardSlotEntity call() throws Exception {
+        final Cursor _cursor = DBUtil.query(__db, _statement, false, null);
+        try {
+          if (_cursor.moveToFirst()) {
+            return readRow(_cursor);
+          }
+          return null;
         } finally {
           _cursor.close();
           _statement.release();

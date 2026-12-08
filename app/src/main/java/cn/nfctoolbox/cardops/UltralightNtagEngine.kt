@@ -211,8 +211,10 @@ class UltralightNtagEngine {
 
         ul.useConnected { port ->
             val p0To3 = port.readPages(0)
-            val ccBytes = (p0To3[14].toInt() and 0xFF) * 8
-            val ccEndPage = if (ccBytes > 0) minOf(safeMaxUserPage, 4 + (ccBytes / 4) - 1) else safeMaxUserPage
+            // Page 3 = p0To3[12..15]: CC[0]=p0To3[12] (0xE1), CC[1]=p0To3[13] (VNo), CC[2]=p0To3[14] (Size/8), CC[3]=p0To3[15] (R/W)
+            val ccMagic = p0To3[12].toInt() and 0xFF
+            val ccBytes = if (ccMagic == 0xE1) (p0To3[14].toInt() and 0xFF) * 8 else 0
+            val ccEndPage = if (ccBytes >= 16) minOf(safeMaxUserPage, 4 + (ccBytes / 4) - 1) else safeMaxUserPage
 
             val raw = ByteArrayOutputStream()
             var page = 4

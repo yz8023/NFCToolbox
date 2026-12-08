@@ -15,6 +15,10 @@ import cn.nfctoolbox.nfc.LocalNfcControllerProfile
 import cn.nfctoolbox.nfc.NfcController
 import cn.nfctoolbox.root.NoRootUidEmulationEngine
 import cn.nfctoolbox.root.RootNfcManager
+import cn.nfctoolbox.zeroui.data.AppLog
+import cn.nfctoolbox.zeroui.data.CrashLogger
+import cn.nfctoolbox.zeroui.data.SettingsRepository
+import cn.nfctoolbox.zeroui.data.SharedPreferencesSettingsStorage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,6 +28,7 @@ import java.io.File
 class AppContainer(val app: Application) {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    val zeroSettings: SettingsRepository = SettingsRepository(SharedPreferencesSettingsStorage(app))
     val database = AppDatabase.getInstance(app)
     val preferences = AppPreferences(app)
     val nfcController = NfcController(app)
@@ -65,6 +70,7 @@ class AppContainer(val app: Application) {
                 }
             }
             historyAndTemplateRepo.ensureStarterTemplatesSeeded()
+            historyAndTemplateRepo.deduplicateAllReadHistoryByUid()
             rootManager.detectRootAndEnvironment()
         }
     }
@@ -76,6 +82,8 @@ class NfcToolboxApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        AppLog.install(this)
         container = AppContainer(this)
+        CrashLogger.install(this, container.zeroSettings.settings.value.crashLog)
     }
 }

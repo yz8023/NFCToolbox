@@ -202,7 +202,7 @@ class TagInspector(
                     val staticLock0 = p0To3[10].toInt() and 0xFF
                     val staticLock1 = p0To3[11].toInt() and 0xFF
                     val ccMagic = p0To3[12].toInt() and 0xFF
-                    val ccSize = (p0To3[13].toInt() and 0xFF) * 8
+                    val ccSize = (p0To3[14].toInt() and 0xFF) * 8
                     val ccAccess = p0To3[15].toInt() and 0xFF
 
                     val totalPages = when (ident.family) {

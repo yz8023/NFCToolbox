@@ -171,9 +171,21 @@ sealed class NdefRecordModel {
         override val categoryTitleZh = "音频链接"
         override val summaryZh get() = "[$titleHint] $url"
     }
-    @Serializable data class AppLaunch(val packageName: String, val customSchemeUri: String? = null, val includeAar: Boolean = true) : NdefRecordModel() {
+    @Serializable data class AppLaunch(
+        val packageName: String,
+        val customSchemeUri: String? = null,
+        val includeAar: Boolean = true,
+        val fallbackDownloadUrl: String? = null,
+        val appDisplayName: String = ""
+    ) : NdefRecordModel() {
         override val categoryTitleZh = "打开应用程序"
-        override val summaryZh get() = customSchemeUri?.let { "应用 $packageName ($it)" } ?: "启动包名 $packageName"
+        override val summaryZh get() = buildString {
+            val label = if (appDisplayName.isNotBlank()) "$appDisplayName ($packageName)" else packageName
+            append(customSchemeUri?.let { "应用 $label [$it]" } ?: "启动应用 $label")
+            if (!fallbackDownloadUrl.isNullOrBlank()) {
+                append(" · 未安装跳下载: $fallbackDownloadUrl")
+            }
+        }
     }
     @Serializable data class Email(val to: String, val subject: String = "", val body: String = "") : NdefRecordModel() {
         override val categoryTitleZh = "发送邮件"

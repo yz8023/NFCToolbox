@@ -1,5 +1,7 @@
 package cn.nfctoolbox.presentation.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -24,13 +26,17 @@ import androidx.compose.ui.unit.sp
 import cn.nfctoolbox.data.CardProductClassifier
 import cn.nfctoolbox.data.HistoryExportFormat
 import cn.nfctoolbox.data.ReadHistoryEntity
+import cn.nfctoolbox.model.TagInspectionReport
+import cn.nfctoolbox.presentation.CardEmulationRunMode
 import cn.nfctoolbox.presentation.NfcToolboxViewModel
 import cn.nfctoolbox.presentation.ToolboxUiState
+import com.zeroui.kit.components.AccentBanner
 import com.zeroui.kit.components.Button
 import com.zeroui.kit.components.ButtonVariant
 import com.zeroui.kit.components.Card
 import com.zeroui.kit.components.DialogButtons
 import com.zeroui.kit.components.EmptyState
+import com.zeroui.kit.components.HorizontalDivider
 import com.zeroui.kit.components.Icon
 import com.zeroui.kit.components.IconButton
 import com.zeroui.kit.components.ManagedDialog
@@ -40,6 +46,38 @@ import com.zeroui.kit.components.TextButton
 import com.zeroui.kit.components.TextField
 import com.zeroui.kit.theme.ZeroTheme
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+
+private val walletReportJson = Json { ignoreUnknownKeys = true }
+
+private data class WalletCardSemanticSummary(
+    val primaryTitle: String,
+    val secondarySubtitle: String,
+    val chipBadge: String
+)
+
+private fun resolveWalletSemanticSummary(item: ReadHistoryEntity): WalletCardSemanticSummary {
+    val parsed = runCatching {
+        walletReportJson.decodeFromString<TagInspectionReport>(item.fullReportJson)
+    }.getOrNull()
+    val userRemark = item.remark.trim()
+    return if (parsed != null) {
+        val autoTitle = CardProductClassifier.deriveSemanticPrimaryTitle(parsed)
+        val title = userRemark.ifBlank { autoTitle }
+        val subtitle = "${CardProductClassifier.deriveSemanticSubtitle(parsed)} · ${formatShortTime(item.timestampMs)}"
+        WalletCardSemanticSummary(
+            primaryTitle = title,
+            secondarySubtitle = subtitle,
+            chipBadge = parsed.cardModelDetailZh.take(14)
+        )
+    } else {
+        WalletCardSemanticSummary(
+            primaryTitle = userRemark.ifBlank { CardProductClassifier.categoryNameOf(item.categoryCode) },
+            secondarySubtitle = "${item.cardTypeZh} · ${formatShortTime(item.timestampMs)}",
+            chipBadge = item.cardTypeZh.take(12)
+        )
+    }
+}
 
 @Composable
 fun WalletCategoriesScreen(
@@ -56,6 +94,7 @@ fun WalletCategoriesScreen(
     val filteredHistory by viewModel.filteredReadHistory.collectAsState()
     val writeHistory by viewModel.writeHistory.collectAsState()
     val slots by viewModel.emulationSlots.collectAsState()
+    val readerPausedForEmulation by viewModel.readerPausedForEmulation.collectAsState()
 
     var subTabIndex by remember { mutableIntStateOf(0) }
     var searchKeyword by remember { mutableStateOf("") }
@@ -64,6 +103,54 @@ fun WalletCategoriesScreen(
     var showRulebookDialog by remember { mutableStateOf(false) }
     var exportedReportDialogText by remember { mutableStateOf<String?>(null) }
     var showAddManualSlotDialog by remember { mutableStateOf(false) }
+
+    // 批量管理状态
+    var batchSelectionMode by remember { mutableStateOf(false) }
+    val selectedCardIds = remember { mutableStateListOf<Long>() }
+    var showBatchMoveDialog by remember { mutableStateOf(false) }
+    var showBatchDeleteConfirm by remember { mutableStateOf(false) }
+
+    // 无限制密码导入/导出弹窗状态
+    var showImportExportDialog by remember { mutableStateOf(false) }
+    var exportImportIdsScope by remember { mutableStateOf<List<Long>>(emptyList()) }
+    var ioPassword by remember { mutableStateOf("") }
+    var pendingSaveBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var pendingImportBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var pendingImportFileName by remember { mutableStateOf("") }
+
+    val saveCardPackLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("*/*")
+    ) { uri ->
+        val bytes = pendingSaveBytes
+        if (uri != null && bytes != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+            }
+            pendingSaveBytes = null
+        }
+    }
+
+    val openCardPackLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val bytes = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+            if (bytes != null) {
+                val isEnc = bytes.size >= 8 && String(bytes.copyOfRange(0, 8), Charsets.US_ASCII) == "NFCBAK01"
+                if (!isEnc) {
+                    // 明文 JSON 直接免密导入并按 UID 去重合并
+                    viewModel.importWalletCardsAutoFormat(bytes, "")
+                    showImportExportDialog = false
+                } else if (ioPassword.isNotEmpty()) {
+                    viewModel.importWalletCardsAutoFormat(bytes, ioPassword)
+                    showImportExportDialog = false
+                } else {
+                    pendingImportBytes = bytes
+                    pendingImportFileName = uri.lastPathSegment.orEmpty().ifBlank { "加密备份包.nfcbak" }
+                }
+            }
+        }
+    }
 
     val collapsedGroups = remember { mutableStateMapOf<String, Boolean>() }
 
@@ -75,12 +162,21 @@ fun WalletCategoriesScreen(
         }
     }
 
+    LaunchedEffect(allReadHistory) {
+        val validIds = allReadHistory.map { it.id }.toSet()
+        selectedCardIds.removeAll { it !in validIds }
+        if (allReadHistory.isEmpty()) batchSelectionMode = false
+    }
+
     val searchedItems = remember(filteredHistory, searchKeyword) {
         if (searchKeyword.isBlank()) filteredHistory
-        else filteredHistory.filter {
-            it.uidHex.contains(searchKeyword, true) ||
-                it.cardTypeZh.contains(searchKeyword, true) ||
-                it.remark.contains(searchKeyword, true)
+        else filteredHistory.filter { item ->
+            val sem = resolveWalletSemanticSummary(item)
+            item.uidHex.contains(searchKeyword, true) ||
+                item.cardTypeZh.contains(searchKeyword, true) ||
+                item.remark.contains(searchKeyword, true) ||
+                sem.primaryTitle.contains(searchKeyword, true) ||
+                sem.secondarySubtitle.contains(searchKeyword, true)
         }
     }
 
@@ -98,11 +194,11 @@ fun WalletCategoriesScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             SegmentedTabs(
                 labels = listOf(
-                    "动态卡包 (${allReadHistory.size})",
+                    "我的卡包 (${allReadHistory.size})",
                     "模拟卡槽 (${slots.size})",
                     "写入日志 (${writeHistory.size})"
                 ),
@@ -110,6 +206,15 @@ fun WalletCategoriesScreen(
                 onSelected = { subTabIndex = it },
                 modifier = Modifier.weight(1f)
             )
+            IconButton(
+                onClick = {
+                    exportImportIdsScope = if (batchSelectionMode) selectedCardIds.toList() else emptyList()
+                    pendingImportBytes = null
+                    showImportExportDialog = true
+                }
+            ) {
+                Icon(Icons.Outlined.IosShare, contentDescription = "导入导出卡片")
+            }
             IconButton(onClick = { showRulebookDialog = true }) {
                 Icon(Icons.AutoMirrored.Outlined.Rule, contentDescription = "6层分类规范")
             }
@@ -117,7 +222,7 @@ fun WalletCategoriesScreen(
 
         when (subTabIndex) {
             0 -> {
-                if (dynamicCategories.isNotEmpty()) {
+                if (allReadHistory.isNotEmpty()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -128,7 +233,7 @@ fun WalletCategoriesScreen(
                     ) {
                         if (dynamicCategories.size > 1) {
                             ZeroSelectableChip(
-                                label = "全部已读 (${allReadHistory.size})",
+                                label = "全部 (${allReadHistory.size})",
                                 selected = uiState.selectedCategoryFilter == "ALL",
                                 onClick = { viewModel.selectCategoryFilter("ALL") }
                             )
@@ -157,7 +262,7 @@ fun WalletCategoriesScreen(
                             .fillMaxWidth()
                             .padding(horizontal = 14.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Card(
                             modifier = Modifier.weight(1f),
@@ -166,22 +271,123 @@ fun WalletCategoriesScreen(
                             TextField(
                                 value = searchKeyword,
                                 onValueChange = { searchKeyword = it },
-                                label = "搜索卡号 UID / 备注 / 型号...",
+                                label = "搜索功能名称 / Wi-Fi / UID / 备注...",
                                 useLabelAsPlaceholder = true,
                                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
-                        IconButton(
+                        TextButton(
+                            text = if (batchSelectionMode) "退出多选" else "批量管理",
+                            variant = if (batchSelectionMode) ButtonVariant.Primary else ButtonVariant.Secondary,
                             onClick = {
-                                scope.launch {
-                                    exportedReportDialogText = viewModel.exportReadHistory(HistoryExportFormat.CSV)
-                                }
+                                batchSelectionMode = !batchSelectionMode
+                                if (!batchSelectionMode) selectedCardIds.clear()
                             },
-                            backgroundColor = colors.accentContainer
+                            minHeight = 36.dp,
+                            insideMargin = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            textStyle = ZeroTheme.typography.caption
+                        )
+                    }
+
+                    if (batchSelectionMode) {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 4.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                         ) {
-                            Icon(Icons.Outlined.IosShare, contentDescription = "导出历史", tint = colors.onAccentContainer)
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "已勾选 ${selectedCardIds.size} / ${searchedItems.size} 张卡片",
+                                        style = ZeroTheme.typography.label,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.accent,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    val allSelected = searchedItems.isNotEmpty() && searchedItems.all { it.id in selectedCardIds }
+                                    ZeroActionChip(
+                                        label = if (allSelected) "取消全选" else "全选当前",
+                                        onClick = {
+                                            if (allSelected) {
+                                                selectedCardIds.clear()
+                                            } else {
+                                                val idsToAdd = searchedItems.map { it.id }.filterNot { it in selectedCardIds }
+                                                selectedCardIds.addAll(idsToAdd)
+                                            }
+                                        }
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    ZeroActionChip(
+                                        label = "UID去重合并",
+                                        onClick = { viewModel.deduplicateWalletReadHistoryNow() }
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    TextButton(
+                                        text = "移动分类",
+                                        enabled = selectedCardIds.isNotEmpty(),
+                                        onClick = { showBatchMoveDialog = true },
+                                        minHeight = 30.dp,
+                                        insideMargin = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        textStyle = ZeroTheme.typography.caption
+                                    )
+                                    TextButton(
+                                        text = "同步至模拟槽",
+                                        enabled = selectedCardIds.isNotEmpty(),
+                                        onClick = {
+                                            val chosen = allReadHistory.filter { it.id in selectedCardIds }
+                                            viewModel.saveBatchItemsToEmulationSlots(chosen)
+                                        },
+                                        minHeight = 30.dp,
+                                        insideMargin = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        textStyle = ZeroTheme.typography.caption
+                                    )
+                                    TextButton(
+                                        text = "导出所选",
+                                        enabled = selectedCardIds.isNotEmpty(),
+                                        onClick = {
+                                            exportImportIdsScope = selectedCardIds.toList()
+                                            pendingImportBytes = null
+                                            showImportExportDialog = true
+                                        },
+                                        minHeight = 30.dp,
+                                        insideMargin = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        textStyle = ZeroTheme.typography.caption
+                                    )
+                                    TextButton(
+                                        text = "报表预览",
+                                        enabled = selectedCardIds.isNotEmpty(),
+                                        onClick = {
+                                            scope.launch {
+                                                exportedReportDialogText = viewModel.exportSelectedReadHistory(
+                                                    selectedCardIds.toList(),
+                                                    HistoryExportFormat.CSV
+                                                )
+                                            }
+                                        },
+                                        minHeight = 30.dp,
+                                        insideMargin = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        textStyle = ZeroTheme.typography.caption
+                                    )
+                                    TextButton(
+                                        text = "批量删除 (${selectedCardIds.size})",
+                                        enabled = selectedCardIds.isNotEmpty(),
+                                        variant = ButtonVariant.Primary,
+                                        onClick = { showBatchDeleteConfirm = true },
+                                        minHeight = 30.dp,
+                                        insideMargin = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        textStyle = ZeroTheme.typography.caption
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -193,10 +399,29 @@ fun WalletCategoriesScreen(
                 ) {
                     if (allReadHistory.isEmpty()) {
                         item {
-                            EmptyState(
-                                title = "卡包目前为空 · 不预建任何空白分类",
-                                message = "将任意卡片贴近手机背面读取后，系统才会按实际卡片协议自动生成对应的卡品分组（例如刷 10 张银行卡，即自动生成唯一的「银行卡 (10)」分组）。"
-                            )
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    EmptyState(
+                                        title = "卡包目前为空 · 按 UID 唯一归档不重复",
+                                        message = "贴近任意卡片读取后将自动按功能内容命名归档，您也可以直接导入此前导出的 .json 或 .nfcbak 卡片备份包。"
+                                    )
+                                    Button(
+                                        onClick = {
+                                            exportImportIdsScope = emptyList()
+                                            pendingImportBytes = null
+                                            showImportExportDialog = true
+                                        },
+                                        variant = ButtonVariant.Primary
+                                    ) {
+                                        Icon(Icons.Outlined.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("导入已有卡片备份")
+                                    }
+                                }
+                            }
                         }
                     } else if (searchedItems.isEmpty()) {
                         item {
@@ -236,12 +461,24 @@ fun WalletCategoriesScreen(
                                                 fontWeight = FontWeight.Bold
                                             )
                                             Text(
-                                                text = "共归档 ${cardsInGroup.size} 张实测卡片 · 点击${if (isCollapsed) "展开" else "折叠"}该组",
+                                                text = "共 ${cardsInGroup.size} 张唯一卡片 · 点击${if (isCollapsed) "展开" else "折叠"}",
                                                 style = ZeroTheme.typography.caption,
                                                 color = colors.contentMuted
                                             )
                                         }
-                                        StatusPillBadge(text = "${cardsInGroup.size} 张", active = true)
+                                        if (batchSelectionMode) {
+                                            val groupIds = cardsInGroup.map { it.id }
+                                            val groupAllIn = groupIds.all { it in selectedCardIds }
+                                            ZeroActionChip(
+                                                label = if (groupAllIn) "取消本组" else "选本组",
+                                                onClick = {
+                                                    if (groupAllIn) selectedCardIds.removeAll(groupIds.toSet())
+                                                    else selectedCardIds.addAll(groupIds.filterNot { it in selectedCardIds })
+                                                }
+                                            )
+                                        } else {
+                                            StatusPillBadge(text = "${cardsInGroup.size} 张", active = true)
+                                        }
                                         Icon(
                                             imageVector = if (isCollapsed) Icons.Outlined.KeyboardArrowDown else Icons.Outlined.KeyboardArrowUp,
                                             contentDescription = null,
@@ -253,45 +490,68 @@ fun WalletCategoriesScreen(
 
                             if (!isCollapsed) {
                                 items(cardsInGroup, key = { it.id }) { item ->
+                                    val sem = remember(item.id, item.timestampMs, item.remark, item.fullReportJson) {
+                                        resolveWalletSemanticSummary(item)
+                                    }
+                                    val isSelected = item.id in selectedCardIds
                                     SkeuomorphicNfcCard(
-                                        title = item.remark.ifBlank { item.cardTypeZh },
+                                        title = if (batchSelectionMode) {
+                                            (if (isSelected) "☑ " else "☐ ") + sem.primaryTitle
+                                        } else {
+                                            sem.primaryTitle
+                                        },
                                         uidFormatted = item.uidHex,
                                         categoryCode = item.categoryCode,
-                                        subtitle = "${item.cardTypeZh} · 归档于 ${formatShortTime(item.timestampMs)}",
-                                        extraBadgeRight = "#${item.id}",
+                                        subtitle = sem.secondarySubtitle,
+                                        extraBadgeRight = if (batchSelectionMode && isSelected) "已选中✓" else sem.chipBadge,
+                                        isEmulatingNow = batchSelectionMode && isSelected,
                                         onClick = {
-                                            viewModel.viewReadHistoryReport(item)
-                                            onJumpToDashboardDetail()
+                                            if (batchSelectionMode) {
+                                                if (isSelected) selectedCardIds.remove(item.id)
+                                                else selectedCardIds.add(item.id)
+                                            } else {
+                                                viewModel.viewReadHistoryReport(item)
+                                                onJumpToDashboardDetail()
+                                            }
                                         },
                                         footerActions = {
-                                            TextButton(
-                                                text = "查看详情",
-                                                onClick = {
-                                                    viewModel.viewReadHistoryReport(item)
-                                                    onJumpToDashboardDetail()
-                                                },
-                                                minHeight = 30.dp,
-                                                insideMargin = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                                textStyle = ZeroTheme.typography.caption
-                                            )
-                                            TextButton(
-                                                text = "加入模拟槽",
-                                                onClick = {
-                                                    viewModel.saveEmulationCardSlot(
-                                                        slotName = item.remark.ifBlank { item.cardTypeZh.take(10) },
-                                                        uidHex = item.uidHex
-                                                    )
-                                                },
-                                                minHeight = 30.dp,
-                                                insideMargin = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                                textStyle = ZeroTheme.typography.caption
-                                            )
-                                            Spacer(Modifier.weight(1f))
-                                            IconButton(onClick = { editingHistoryItem = item }, minHeight = 28.dp, minWidth = 28.dp) {
-                                                Icon(Icons.Outlined.Edit, contentDescription = "编辑分类与备注", tint = Color.White)
-                                            }
-                                            IconButton(onClick = { viewModel.deleteReadHistoryItem(item.id) }, minHeight = 28.dp, minWidth = 28.dp) {
-                                                Icon(Icons.Outlined.Delete, contentDescription = "删除", tint = Color.White.copy(alpha = 0.85f))
+                                            if (batchSelectionMode) {
+                                                TextButton(
+                                                    text = if (isSelected) "取消选中" else "勾选此卡",
+                                                    onClick = {
+                                                        if (isSelected) selectedCardIds.remove(item.id)
+                                                        else selectedCardIds.add(item.id)
+                                                    },
+                                                    variant = if (isSelected) ButtonVariant.Primary else ButtonVariant.Secondary,
+                                                    minHeight = 30.dp,
+                                                    insideMargin = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                                    textStyle = ZeroTheme.typography.caption
+                                                )
+                                            } else {
+                                                TextButton(
+                                                    text = "查看/回放",
+                                                    onClick = {
+                                                        viewModel.viewReadHistoryReport(item)
+                                                        onJumpToDashboardDetail()
+                                                    },
+                                                    minHeight = 30.dp,
+                                                    insideMargin = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                    textStyle = ZeroTheme.typography.caption
+                                                )
+                                                TextButton(
+                                                    text = "加入模拟槽",
+                                                    onClick = { viewModel.saveHistoryItemToEmulationSlot(item) },
+                                                    minHeight = 30.dp,
+                                                    insideMargin = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                    textStyle = ZeroTheme.typography.caption
+                                                )
+                                                Spacer(Modifier.weight(1f))
+                                                IconButton(onClick = { editingHistoryItem = item }, minHeight = 28.dp, minWidth = 28.dp) {
+                                                    Icon(Icons.Outlined.Edit, contentDescription = "编辑分类与备注", tint = Color.White)
+                                                }
+                                                IconButton(onClick = { viewModel.deleteReadHistoryItem(item.id) }, minHeight = 28.dp, minWidth = 28.dp) {
+                                                    Icon(Icons.Outlined.Delete, contentDescription = "删除", tint = Color.White.copy(alpha = 0.85f))
+                                                }
                                             }
                                         }
                                     )
@@ -310,51 +570,77 @@ fun WalletCategoriesScreen(
                 ) {
                     item {
                         Card(modifier = Modifier.fillMaxWidth()) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("四级渐进式模拟钱包", style = ZeroTheme.typography.label, fontWeight = FontWeight.Bold)
-                                    Text(
-                                        "支持手工录入 4/7/10 字节门禁 UID 或从读卡记录导入，下拉系统控制中心「NFC 一键切卡」磁贴即可免开 App 循环切换。",
-                                        style = ZeroTheme.typography.caption,
-                                        color = colors.contentMuted
-                                    )
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("双模模拟钱包 (本地回放 + 标签仿真)", style = ZeroTheme.typography.label, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            "支持【本地回放】免实体卡触发本机动作，以及【标签仿真】暂停读卡轮询向外部读卡器/手机广播 HCE NDEF 或门禁 UID。",
+                                            style = ZeroTheme.typography.caption,
+                                            color = colors.contentMuted
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Button(
+                                        onClick = { showAddManualSlotDialog = true },
+                                        variant = ButtonVariant.Primary
+                                    ) {
+                                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("新增卡槽")
+                                    }
                                 }
-                                Spacer(Modifier.width(8.dp))
-                                Button(
-                                    onClick = { showAddManualSlotDialog = true },
-                                    variant = ButtonVariant.Primary
-                                ) {
-                                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("新增卡槽")
-                                }
+                                SegmentedTabs(
+                                    labels = listOf("① 本地回放", "② 标签仿真"),
+                                    selectedIndex = if (uiState.emulationRunMode == CardEmulationRunMode.LOCAL_REPLAY) 0 else 1,
+                                    onSelected = { idx ->
+                                        viewModel.setEmulationRunMode(
+                                            if (idx == 0) CardEmulationRunMode.LOCAL_REPLAY else CardEmulationRunMode.TAG_EMULATION
+                                        )
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
                             }
                         }
                     }
                     items(slots, key = { it.id }) { slot ->
+                        val hasNdef = slot.hceNdefHex.isNotBlank() || slot.ndefRecordsJson.isNotBlank()
                         SkeuomorphicNfcCard(
                             title = slot.slotName,
                             uidFormatted = slot.uidHex,
                             categoryCode = slot.categoryCode,
-                            subtitle = "SAK=0x%02X · HCE载荷=%s".format(
+                            subtitle = "SAK=0x%02X · %s".format(
                                 slot.sakByte,
-                                if (slot.hceNdefHex.isNotBlank()) "${slot.hceNdefHex.length / 2}B" else "纯UID"
+                                if (hasNdef) "NDEF载荷 ${slot.hceNdefHex.length / 2}B (支持免Root碰一碰)" else "纯门禁UID"
                             ),
-                            isEmulatingNow = slot.isActive,
+                            isEmulatingNow = slot.isActive && readerPausedForEmulation,
                             footerActions = {
                                 TextButton(
-                                    text = if (slot.isActive) "重新广播激活" else "立即激活模拟",
-                                    onClick = { viewModel.activateEmulationCardSlot(context, slot) },
+                                    text = "本地回放",
+                                    onClick = {
+                                        viewModel.replayEmulationSlotLocally(context, slot, executeActionImmediately = hasNdef)
+                                        onJumpToDashboardDetail()
+                                    },
+                                    minHeight = 30.dp,
+                                    insideMargin = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    textStyle = ZeroTheme.typography.caption
+                                )
+                                TextButton(
+                                    text = if (slot.isActive && readerPausedForEmulation) "正在标签仿真中" else "开启标签仿真",
+                                    variant = ButtonVariant.Primary,
+                                    onClick = {
+                                        viewModel.activateEmulationCardSlot(context, slot, CardEmulationRunMode.TAG_EMULATION)
+                                    },
                                     minHeight = 30.dp,
                                     insideMargin = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                     textStyle = ZeroTheme.typography.caption
                                 )
-                                if (slot.isActive) {
+                                if (slot.isActive && readerPausedForEmulation) {
                                     TextButton(
-                                        text = "停用恢复",
+                                        text = "停止",
                                         onClick = { viewModel.stopAllEmulationAndRestoreDefault() },
                                         minHeight = 30.dp,
-                                        insideMargin = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        insideMargin = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                         textStyle = ZeroTheme.typography.caption
                                     )
                                 }
@@ -408,6 +694,147 @@ fun WalletCategoriesScreen(
         }
     }
 
+    if (showBatchMoveDialog) {
+        var targetCat by remember { mutableStateOf(assignableCatalog.firstOrNull()?.categoryCode ?: "ACCESS_DOOR") }
+        ManagedDialog(
+            onDismiss = { showBatchMoveDialog = false },
+            title = "批量移动 ${selectedCardIds.size} 张卡片至分组"
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 240.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    items(assignableCatalog, key = { it.categoryCode }) { cat ->
+                        ZeroRadioOptionRow(
+                            label = cat.displayNameZh,
+                            selected = targetCat == cat.categoryCode,
+                            onClick = { targetCat = cat.categoryCode }
+                        )
+                    }
+                }
+                DialogButtons(
+                    confirmText = "确认移动",
+                    cancelText = "取消",
+                    onConfirm = {
+                        close {
+                            viewModel.assignReadHistoryCategoryBatch(selectedCardIds.toList(), targetCat)
+                            selectedCardIds.clear()
+                            batchSelectionMode = false
+                            showBatchMoveDialog = false
+                        }
+                    },
+                    onCancel = { close { showBatchMoveDialog = false } }
+                )
+            }
+        }
+    }
+
+    if (showBatchDeleteConfirm) {
+        ManagedDialog(
+            onDismiss = { showBatchDeleteConfirm = false },
+            title = "确认批量删除"
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "确定要从卡包永久删除所勾选的 ${selectedCardIds.size} 张卡片记录吗？",
+                    style = ZeroTheme.typography.body
+                )
+                DialogButtons(
+                    confirmText = "确认删除",
+                    cancelText = "取消",
+                    onConfirm = {
+                        close {
+                            viewModel.deleteReadHistoryBatch(selectedCardIds.toList())
+                            selectedCardIds.clear()
+                            batchSelectionMode = false
+                            showBatchDeleteConfirm = false
+                        }
+                    },
+                    onCancel = { close { showBatchDeleteConfirm = false } }
+                )
+            }
+        }
+    }
+
+    if (showImportExportDialog) {
+        val scopeLabel = if (exportImportIdsScope.isEmpty()) "全部 ${allReadHistory.size} 张卡片" else "已勾选的 ${exportImportIdsScope.size} 张卡片"
+        ManagedDialog(
+            onDismiss = { showImportExportDialog = false },
+            title = "卡片导入与导出（不限密码长度与字符）"
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                AccentBanner(
+                    text = "支持任意长度与字符集口令（含 1 位数字/中文/符号）进行 AES-256 加密导出，也可留空口令直接导出/导入通用明文 .json 文件；导入时自动按 UID 唯一去重合并。",
+                    compact = true
+                )
+                TextField(
+                    value = ioPassword,
+                    onValueChange = { ioPassword = it },
+                    label = "加密/解密口令（选填，留空则使用无密码明文 JSON）",
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = "导出范围：$scopeLabel",
+                    style = ZeroTheme.typography.caption,
+                    color = colors.contentMuted
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                viewModel.exportSelectedWalletCardsPackage(exportImportIdsScope, ioPassword).onSuccess { (fileName, bytes) ->
+                                    pendingSaveBytes = bytes
+                                    saveCardPackLauncher.launch(fileName)
+                                }
+                            }
+                        },
+                        enabled = allReadHistory.isNotEmpty(),
+                        variant = ButtonVariant.Primary,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (ioPassword.isBlank()) "导出免密 .json" else "导出加密 .nfcbak")
+                    }
+                    TextButton(
+                        text = "从文件导入",
+                        onClick = { openCardPackLauncher.launch(arrayOf("*/*")) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                pendingImportBytes?.let { encBytes ->
+                    HorizontalDivider()
+                    Text(
+                        text = "已选择加密文件「$pendingImportFileName」，请在上方输入密码后点击解密导入：",
+                        style = ZeroTheme.typography.caption,
+                        color = colors.accent
+                    )
+                    Button(
+                        onClick = {
+                            viewModel.importWalletCardsAutoFormat(encBytes, ioPassword)
+                            pendingImportBytes = null
+                            showImportExportDialog = false
+                        },
+                        enabled = ioPassword.isNotEmpty(),
+                        variant = ButtonVariant.Primary,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("立即解密导入并按 UID 去重合并")
+                    }
+                }
+
+                TextButton(
+                    text = "关闭",
+                    onClick = { close { showImportExportDialog = false } },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+
     editingHistoryItem?.let { target ->
         var remark by remember(target.id) { mutableStateOf(target.remark) }
         var selectedCat by remember(target.id) { mutableStateOf(target.categoryCode) }
@@ -419,7 +846,7 @@ fun WalletCategoriesScreen(
                 TextField(
                     value = remark,
                     onValueChange = { remark = it },
-                    label = "卡片备注名",
+                    label = "卡片备注名（留空则自动显示功能语义标题）",
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -589,18 +1016,19 @@ fun WalletCategoriesScreen(
             title = "导出读卡历史报表"
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val idsForExport = if (batchSelectionMode) selectedCardIds.toList() else emptyList()
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ZeroActionChip(
                         label = "CSV",
-                        onClick = { scope.launch { exportedReportDialogText = viewModel.exportReadHistory(HistoryExportFormat.CSV) } }
+                        onClick = { scope.launch { exportedReportDialogText = viewModel.exportSelectedReadHistory(idsForExport, HistoryExportFormat.CSV) } }
                     )
                     ZeroActionChip(
                         label = "JSON",
-                        onClick = { scope.launch { exportedReportDialogText = viewModel.exportReadHistory(HistoryExportFormat.JSON) } }
+                        onClick = { scope.launch { exportedReportDialogText = viewModel.exportSelectedReadHistory(idsForExport, HistoryExportFormat.JSON) } }
                     )
                     ZeroActionChip(
                         label = "纯文本",
-                        onClick = { scope.launch { exportedReportDialogText = viewModel.exportReadHistory(HistoryExportFormat.PLAIN_TEXT) } }
+                        onClick = { scope.launch { exportedReportDialogText = viewModel.exportSelectedReadHistory(idsForExport, HistoryExportFormat.PLAIN_TEXT) } }
                     )
                 }
                 TextField(

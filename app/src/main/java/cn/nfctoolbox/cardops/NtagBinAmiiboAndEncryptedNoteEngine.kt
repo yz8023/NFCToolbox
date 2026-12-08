@@ -162,6 +162,26 @@ object NtagRawBinEngine {
     }
 }
 
+data class NdefTextCapacitySummary(
+    val currentTextUtf8Bytes: Int,
+    val totalType2TlvBytes: Int,
+    val detectedTagNameZh: String? = null,
+    val detectedTagUsableBytes: Int? = null,
+    val detectedTagMaxTextBytes: Int? = null,
+    val detectedTagRemainingTextBytes: Int? = null,
+    val detectedTagMaxChineseChars: Int? = null,
+    val detectedTagRemainingChineseChars: Int? = null,
+    val ntag213MaxTextBytes: Int = 134,
+    val ntag213RemainingTextBytes: Int = 134,
+    val ntag213MaxChineseChars: Int = 44,
+    val ntag215MaxTextBytes: Int = 487,
+    val ntag215RemainingTextBytes: Int = 487,
+    val ntag215MaxChineseChars: Int = 162,
+    val ntag216MaxTextBytes: Int = 871,
+    val ntag216RemainingTextBytes: Int = 871,
+    val ntag216MaxChineseChars: Int = 290
+)
+
 object NdefCapacityEstimator {
 
     private val CHIP_CAPACITIES = listOf(
@@ -174,6 +194,70 @@ object NdefCapacityEstimator {
         "MIFARE Classic 4K (MAD2 NDEF)" to 3356,
         "DESFire EV2 4K / 手机 HCE 模拟" to 4096
     )
+
+    /** 计算给定芯片可用字节数下，单条 NDEF Text 记录最大可容纳的 UTF-8 正文字节数 */
+    fun maxUtf8TextBytesForChip(usableChipBytes: Int, languageCode: String = "zh-CN"): Int {
+        if (usableChipBytes <= 12) return 0
+        val langLen = languageCode.take(63).toByteArray(StandardCharsets.US_ASCII).size
+        var lo = 0
+        var hi = usableChipBytes
+        while (lo < hi) {
+            val mid = (lo + hi + 1) ushr 1
+            val payloadSize = 1 + langLen + mid
+            val rawNdefSize = (if (payloadSize <= 255) 3 else 6) + 1 + payloadSize
+            val tlvOverhead = if (rawNdefSize < 0xFF) 3 else 5
+            if (rawNdefSize + tlvOverhead <= usableChipBytes) {
+                lo = mid
+            } else {
+                hi = mid - 1
+            }
+        }
+        return lo
+    }
+
+    /** 实时精算「NFC 留言 / 纯文本」在当前已识别标签及 NTAG213/215/216 三大芯片上的可写字节与汉字数 */
+    fun estimatePlainTextCapacity(
+        text: String,
+        languageCode: String = "zh-CN",
+        detectedTagNameZh: String? = null,
+        detectedTagUsableBytes: Int? = null
+    ): NdefTextCapacitySummary {
+        val textUtf8Bytes = text.toByteArray(StandardCharsets.UTF_8).size
+        val budget = if (text.isEmpty()) {
+            val emptyRec = NdefCodec.encodeModelsToNdefBytes(listOf(NdefRecordModel.PlainText("", languageCode)))
+            val tlv = if (emptyRec.size < 0xFF) 3 else 5
+            emptyRec.size + tlv
+        } else {
+            estimateBudget(listOf(NdefRecordModel.PlainText(text, languageCode))).type2TlvTotalBytes
+        }
+
+        val max213 = maxUtf8TextBytesForChip(144, languageCode)
+        val max215 = maxUtf8TextBytesForChip(504, languageCode)
+        val max216 = maxUtf8TextBytesForChip(888, languageCode)
+
+        val detMax = detectedTagUsableBytes?.takeIf { it > 0 }?.let { maxUtf8TextBytesForChip(it, languageCode) }
+        val detRem = detMax?.let { it - textUtf8Bytes }
+
+        return NdefTextCapacitySummary(
+            currentTextUtf8Bytes = textUtf8Bytes,
+            totalType2TlvBytes = budget,
+            detectedTagNameZh = detectedTagNameZh?.takeIf { it.isNotBlank() && detMax != null },
+            detectedTagUsableBytes = detectedTagUsableBytes?.takeIf { it > 0 },
+            detectedTagMaxTextBytes = detMax,
+            detectedTagRemainingTextBytes = detRem,
+            detectedTagMaxChineseChars = detMax?.div(3),
+            detectedTagRemainingChineseChars = detRem?.let { if (it >= 0) it / 3 else -((-it + 2) / 3) },
+            ntag213MaxTextBytes = max213,
+            ntag213RemainingTextBytes = max213 - textUtf8Bytes,
+            ntag213MaxChineseChars = max213 / 3,
+            ntag215MaxTextBytes = max215,
+            ntag215RemainingTextBytes = max215 - textUtf8Bytes,
+            ntag215MaxChineseChars = max215 / 3,
+            ntag216MaxTextBytes = max216,
+            ntag216RemainingTextBytes = max216 - textUtf8Bytes,
+            ntag216MaxChineseChars = max216 / 3
+        )
+    }
 
     /** 在贴卡前实时精确评估待写入记录列表的编码体积及各型号芯片剩余字节数 */
     fun estimateBudget(records: List<NdefRecordModel>): NdefBudgetReport {
@@ -206,9 +290,10 @@ object EncryptedNdefNoteCodec {
     private val MAGIC = byteArrayOf(0x45, 0x4E, 0x30, 0x31) // "EN01"
     private const val ITERATIONS = 32_768
 
-    /** 将敏感备忘/密码/门锁口令使用 AES-256-GCM 离线加密封装为标准 External NDEF 记录写入物理标签 */
+    /** 将敏感备忘/密码/门锁口令使用 AES-256-GCM 离线加密封装为标准 External NDEF 记录写入物理标签（支持任意长度 ≥ 1 字符的口令） */
     fun buildEncryptedSecretRecord(secretPlainText: String, password: String, publicHintZh: String = "加密私密胶囊"): NdefRecordModel.ExternalType {
-        require(password.length >= 4) { "加密胶囊口令至少 4 个字符" }
+        require(secretPlainText.isNotEmpty()) { "请输入要加密的私密正文内容" }
+        require(password.isNotEmpty()) { "请输入加密口令（不限位数）" }
         val rng = SecureRandom()
         val salt = ByteArray(12).also { rng.nextBytes(it) }
         val iv = ByteArray(12).also { rng.nextBytes(it) }
@@ -261,9 +346,22 @@ object EncryptedNdefNoteCodec {
         String(hintBytes, StandardCharsets.UTF_8) to String(plain, StandardCharsets.UTF_8)
     }
 
+    /** 提取加密胶囊内的公开提示语（无需输入口令即可安全预览） */
+    fun extractPublicHint(record: NdefRecordModel.ExternalType): String? = runCatching {
+        if (!record.domain.equals(DOMAIN, true) || !record.type.equals(TYPE, true)) return null
+        val bytes = if (record.isHex) record.payloadHexOrUtf8.hexToByteArray()
+        else record.payloadHexOrUtf8.toByteArray(StandardCharsets.ISO_8859_1)
+        if (bytes.size <= 5 || !bytes.copyOfRange(0, 4).contentEquals(MAGIC)) return null
+        val hintLen = bytes[4].toInt() and 0xFF
+        if (5 + hintLen > bytes.size) return null
+        String(bytes, 5, hintLen, StandardCharsets.UTF_8)
+    }.getOrNull()
+
     private fun deriveKey(password: String, salt: ByteArray): SecretKeySpec {
+        val algo = runCatching { SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256") }
+            .getOrElse { SecretKeyFactory.getInstance("PBKDF2WithHmacSHA1") }
         val spec = PBEKeySpec(password.toCharArray(), salt, ITERATIONS, 256)
-        val raw = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        val raw = algo.generateSecret(spec).encoded
         return SecretKeySpec(raw, "AES")
     }
 }

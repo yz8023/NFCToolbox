@@ -24,6 +24,7 @@ import cn.nfctoolbox.protocol.Ntag424SdmVerifyResult
 import cn.nfctoolbox.root.CardEmulationHceService
 import cn.nfctoolbox.root.EmulationActiveTier
 import cn.nfctoolbox.root.ExternalRfFieldReceiver
+import cn.nfctoolbox.root.HceApduLogEntry
 import cn.nfctoolbox.root.NearbyWifiItem
 import cn.nfctoolbox.root.NfcQuickAppWidget
 import cn.nfctoolbox.root.ProcessSuShellRunner
@@ -92,6 +93,17 @@ data class PendingNtagPasswordRequest(
     val protectReadAlso: Boolean = false
 )
 
+enum class CardEmulationRunMode(val titleZh: String, val subtitleZh: String) {
+    LOCAL_REPLAY(
+        titleZh = "本地回放",
+        subtitleZh = "本机内免实体卡回放已存卡片快照、预览协议结构并一键触发应用/网页/Wi-Fi动作"
+    ),
+    TAG_EMULATION(
+        titleZh = "标签仿真",
+        subtitleZh = "暂停读卡轮询、切入被动监听态对外广播标准 HCE NDEF 载荷或 Android 15+/Root 门禁 UID"
+    )
+}
+
 data class PendingAsciiMirrorRequest(
     val baseUrlWithQueryKey: String = "https://example.com/nfc?m="
 )
@@ -128,6 +140,7 @@ data class ToolboxUiState(
     val writeDumpIncludeTrailers: Boolean = false,
     val selectedMifareSectors: Set<Int>? = null,
     val selectedCategoryFilter: String = "ALL",
+    val emulationRunMode: CardEmulationRunMode = CardEmulationRunMode.TAG_EMULATION,
     val activeEmulationTier: EmulationActiveTier = EmulationActiveTier.NONE,
     val latestSelfTapDiagnosis: SelfTapDiagnosis? = null,
     val alipayBlueRingTemplate: AlipayBlueRingTemplateConfig = AlipayBlueRingTemplateConfig(),
@@ -198,6 +211,8 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
     val batchState = c.batchCoordinator.state
     val mifareScanProgress: StateFlow<KeyScanProgress> = c.mifareEngine.scanProgress
     val hceReceivedVirtualWrites: StateFlow<List<NdefRecordModel>> = CardEmulationHceService.receivedVirtualWrites
+    val hceApduTraceLogs: StateFlow<List<HceApduLogEntry>> = CardEmulationHceService.apduTraceLogs
+    val readerPausedForEmulation: StateFlow<Boolean> = c.nfcController.readerPausedForEmulation
 
     // 外接专业设备流（532 / 532Pro / 熊猫🐼2代 / 熊猫🐼3代Pro / 熊猫🐼3代Ultra / 熊猫🐼青春版 / 654 / 122 / 变色龙 / Chameleon Ultra）
     val supportedExternalModels: List<ExternalReaderModel> = c.externalReaderHub.supportedModelsCatalog
@@ -368,7 +383,35 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
                     )
                     res.onSuccess { v ->
                         c.historyAndTemplateRepo.recordTagWrite(v.targetUidHex, "单次写入", records, v.verifiedMatch)
-                        _uiState.update { it.copy(busy = false, activeMode = ActiveTagMode.READ_INSPECT, statusBannerZh = v.messageZh) }
+                        // 写入成功后立即同步刷新内存与卡包快照，彻底清除上一张卡片遗留的支付宝/旧内容缓存！
+                        val refreshed = runCatching { c.tagInspector.inspect(tag, userKeys, alias) }.getOrNull()
+                        if (refreshed != null) {
+                            val classEv = CardProductClassifier.classifyInspectedReportDetailed(refreshed)
+                            c.historyAndTemplateRepo.recordTagRead(refreshed, overrideCategoryCode = classEv.categoryCode)
+                            val decodedAlipay = AlipayTouchAndRingEngine.inspectExistingAlipayRing(refreshed.ndefRecords)
+                            _uiState.update {
+                                it.copy(
+                                    busy = false,
+                                    activeMode = ActiveTagMode.READ_INSPECT,
+                                    latestReport = refreshed,
+                                    latestReportJson = c.tagInspector.exportReportJson(refreshed),
+                                    latestReportSummaryZh = c.tagInspector.formatReportSummaryZh(refreshed),
+                                    latestClassificationEvidence = classEv,
+                                    latestDecodedAlipayRing = decodedAlipay,
+                                    statusBannerZh = "${v.messageZh} · 已自动更新为「${CardProductClassifier.deriveSemanticPrimaryTitle(refreshed)}」"
+                                )
+                            }
+                        } else {
+                            val decodedAlipay = AlipayTouchAndRingEngine.inspectExistingAlipayRing(records)
+                            _uiState.update {
+                                it.copy(
+                                    busy = false,
+                                    activeMode = ActiveTagMode.READ_INSPECT,
+                                    latestDecodedAlipayRing = decodedAlipay,
+                                    statusBannerZh = v.messageZh
+                                )
+                            }
+                        }
                     }.onFailure { e ->
                         _uiState.update { it.copy(busy = false, statusBannerZh = "写入失败：${e.message}") }
                     }
@@ -1169,14 +1212,51 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
         }
     }
 
-    /** AES-256-GCM 私密加密胶囊 NDEF 构造与解密 */
-    fun prepareEncryptedSecretCapsuleWrite(secretPlainText: String, password: String, publicHintZh: String = "加密私密胶囊") {
-        runCatching {
-            EncryptedNdefNoteCodec.buildEncryptedSecretRecord(secretPlainText, password, publicHintZh)
-        }.onSuccess { rec ->
-            prepareWriteRecords(listOf(rec), alsoGenerateQrBackup = false)
-        }.onFailure { e ->
-            _uiState.update { it.copy(statusBannerZh = "构建私密胶囊失败：${e.message}") }
+    /** AES-256-GCM 私密加密胶囊 NDEF 构造与解密（异步后台线程派生密钥，绝不阻塞主线程导致 ANR 或崩溃） */
+    fun prepareEncryptedSecretCapsuleWrite(
+        secretPlainText: String,
+        password: String,
+        publicHintZh: String = "加密私密胶囊",
+        onResultToast: ((String) -> Unit)? = null
+    ) {
+        if (secretPlainText.isBlank()) {
+            val msg = "请先填写需要加密保护的私密正文内容"
+            _uiState.update { it.copy(statusBannerZh = msg) }
+            onResultToast?.invoke(msg)
+            return
+        }
+        if (password.isEmpty()) {
+            val msg = "请输入加密口令（支持任意长度字符/数字）"
+            _uiState.update { it.copy(statusBannerZh = msg) }
+            onResultToast?.invoke(msg)
+            return
+        }
+        _uiState.update { it.copy(busy = true, statusBannerZh = "正在后台执行 AES-256-GCM 密钥派生与离线加密封装...") }
+        viewModelScope.launch(Dispatchers.Default) {
+            runCatching {
+                EncryptedNdefNoteCodec.buildEncryptedSecretRecord(secretPlainText, password, publicHintZh.ifBlank { "加密私密胶囊" })
+            }.onSuccess { rec ->
+                val budget = NdefCapacityEstimator.estimateBudget(listOf(rec))
+                withContext(Dispatchers.Main) {
+                    _uiState.update {
+                        it.copy(
+                            busy = false,
+                            activeMode = ActiveTagMode.WRITE_SINGLE_NDEF,
+                            pendingWriteRecords = listOf(rec),
+                            pendingWriteBudget = budget,
+                            latestQrSvg = null,
+                            statusBannerZh = "AES-256 私密胶囊已封装完成（共 ${budget.type2TlvTotalBytes} 字节），请贴空白 NFC 卡写入"
+                        )
+                    }
+                    onResultToast?.invoke("AES-256 私密胶囊已生成，请贴近 NFC 标签写入")
+                }
+            }.onFailure { e ->
+                val errMsg = "构建私密胶囊失败：${e.message ?: e::class.java.simpleName}"
+                withContext(Dispatchers.Main) {
+                    _uiState.update { it.copy(busy = false, statusBannerZh = errMsg) }
+                    onResultToast?.invoke(errMsg)
+                }
+            }
         }
     }
 
@@ -1205,17 +1285,43 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
     fun shareRecordsViaPhoneHce(records: List<NdefRecordModel>) {
         CardEmulationHceService.allowExternalWrite = false
         CardEmulationHceService.emulatedNdefPayload = NdefCodec.encodeModelsToNdefBytes(records)
-        _uiState.update { it.copy(statusBannerZh = "HCE 隔空分享已就绪：请用另一台 iPhone 或安卓手机轻触本机背面读取") }
+        c.nfcController.setTagEmulationListenMode(true)
+        _uiState.update {
+            it.copy(
+                emulationRunMode = CardEmulationRunMode.TAG_EMULATION,
+                activeEmulationTier = if (it.activeEmulationTier == EmulationActiveTier.NONE) EmulationActiveTier.STANDARD_HCE_ONLY else it.activeEmulationTier,
+                statusBannerZh = "【标签仿真】已开启并暂停读卡轮询：请用另一台手机或读卡设备贴近本机背面读取"
+            )
+        }
     }
 
     fun setHceVirtualWritableTagMode(enabled: Boolean) {
         CardEmulationHceService.allowExternalWrite = enabled
+        c.nfcController.setTagEmulationListenMode(enabled)
         _uiState.update {
             it.copy(
-                statusBannerZh = if (enabled) "虚拟空白靶卡模式已开启：本机现可接收外部设备发来的 NDEF 写入指令"
-                else "已关闭虚拟靶卡外部写入权限，恢复只读分享模式"
+                activeEmulationTier = if (enabled && it.activeEmulationTier == EmulationActiveTier.NONE) EmulationActiveTier.STANDARD_HCE_ONLY else it.activeEmulationTier,
+                statusBannerZh = if (enabled) "虚拟空白靶卡模式已开启（已切入被动监听）：本机现可接收外部设备发来的 NDEF 写入指令"
+                else "已关闭虚拟靶卡外部写入权限，恢复读卡监听模式"
             )
         }
+    }
+
+    fun setEmulationRunMode(mode: CardEmulationRunMode) {
+        if (mode == CardEmulationRunMode.LOCAL_REPLAY) {
+            // 切到【本地回放】时若正处于外部监听仿真，自动恢复主动读卡
+            c.nfcController.setTagEmulationListenMode(false)
+        }
+        _uiState.update {
+            it.copy(
+                emulationRunMode = mode,
+                statusBannerZh = "已切换模拟引擎为【${mode.titleZh}】：${mode.subtitleZh}"
+            )
+        }
+    }
+
+    fun clearHceApduTraceLogs() {
+        CardEmulationHceService.clearApduLogs()
     }
 
     // ==================== 6. 条件自动化工作流与 Root 多卡槽钱包 / 控制中心联动 ====================
@@ -1248,43 +1354,231 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
         slotName: String,
         uidHex: String,
         sakByte: Int = 0x08,
-        ndefRecordsForHce: List<NdefRecordModel> = emptyList()
+        ndefRecordsForHce: List<NdefRecordModel> = emptyList(),
+        categoryCode: String = "ACCESS_DOOR",
+        fullReportJson: String = ""
     ) {
         viewModelScope.launch(Dispatchers.IO) {
-            val hceHex = if (ndefRecordsForHce.isNotEmpty()) {
-                NdefCodec.encodeModelsToNdefBytes(ndefRecordsForHce).toHexString()
+            val normUid = c.historyAndTemplateRepo.normalizeUid(uidHex).ifBlank { "04000000" }
+            val existingHist = c.database.readHistoryDao().findByUid(normUid).firstOrNull()
+            val resolvedReportJson = fullReportJson.ifBlank { existingHist?.fullReportJson.orEmpty() }
+            val resolvedReport = resolvedReportJson.takeIf { it.isNotBlank() }?.let {
+                runCatching { lenientJson.decodeFromString<TagInspectionReport>(it) }.getOrNull()
+            }
+            val effectiveRecords = ndefRecordsForHce.ifEmpty { resolvedReport?.ndefRecords.orEmpty() }
+            val hceHex = if (effectiveRecords.isNotEmpty()) {
+                NdefCodec.encodeModelsToNdefBytes(effectiveRecords).toHexString()
             } else ""
+            val recordsJson = if (effectiveRecords.isNotEmpty()) {
+                Json.encodeToString(effectiveRecords)
+            } else ""
+            val resolvedCategory = if (categoryCode != "ACCESS_DOOR") categoryCode
+            else existingHist?.categoryCode
+                ?: resolvedReport?.let { CardProductClassifier.classifyInspectedReport(it) }
+                ?: categoryCode
+            val resolvedName = slotName.trim().ifBlank {
+                resolvedReport?.let { CardProductClassifier.deriveSemanticPrimaryTitle(it) }
+                    ?: "卡片_${normUid.takeLast(4)}"
+            }
+            val existingSlot = c.database.emulationCardSlotDao().findByUid(normUid)
             c.database.emulationCardSlotDao().upsert(
                 EmulationCardSlotEntity(
-                    slotName = slotName,
-                    uidHex = uidHex.replace(":", "").trim().uppercase(),
-                    sakByte = sakByte,
-                    hceNdefHex = hceHex
+                    id = existingSlot?.id ?: 0,
+                    slotName = resolvedName,
+                    uidHex = normUid,
+                    categoryCode = resolvedCategory,
+                    sakByte = resolvedReport?.sakHex?.toIntOrNull(16) ?: sakByte,
+                    hceNdefHex = hceHex,
+                    fullReportJson = resolvedReportJson,
+                    ndefRecordsJson = recordsJson,
+                    isActive = existingSlot?.isActive ?: false
                 )
             )
-            _uiState.update { it.copy(statusBannerZh = "已保存模拟卡槽：$slotName ($uidHex)") }
+            _uiState.update { it.copy(statusBannerZh = "已存入模拟卡槽：$resolvedName ($normUid)") }
         }
     }
 
-    fun activateEmulationCardSlot(context: Context, slot: EmulationCardSlotEntity) {
+    /** 将卡包历史记录一键完整装入模拟卡槽（保留完整 NDEF + 体检快照，支持【本地回放】与【标签仿真】双模） */
+    fun saveHistoryItemToEmulationSlot(item: ReadHistoryEntity) {
+        val parsed = runCatching { lenientJson.decodeFromString<TagInspectionReport>(item.fullReportJson) }.getOrNull()
+        val semanticName = item.remark.trim().ifBlank {
+            parsed?.let { CardProductClassifier.deriveSemanticPrimaryTitle(it) } ?: item.cardTypeZh
+        }
+        saveEmulationCardSlot(
+            slotName = semanticName,
+            uidHex = item.uidHex,
+            sakByte = parsed?.sakHex?.toIntOrNull(16) ?: 0x08,
+            ndefRecordsForHce = parsed?.ndefRecords.orEmpty(),
+            categoryCode = item.categoryCode,
+            fullReportJson = item.fullReportJson
+        )
+    }
+
+    /** 解码模拟卡槽携带的 NDEF 记录集（同时兼容 ndefRecordsJson、hceNdefHex 与 fullReportJson） */
+    fun resolveSlotNdefRecords(slot: EmulationCardSlotEntity): List<NdefRecordModel> {
+        if (slot.ndefRecordsJson.isNotBlank()) {
+            runCatching { lenientJson.decodeFromString<List<NdefRecordModel>>(slot.ndefRecordsJson) }
+                .getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
+        }
+        if (slot.hceNdefHex.isNotBlank()) {
+            runCatching { NdefCodec.decodeNdefBytesToModels(slot.hceNdefHex.hexToByteArray()) }
+                .getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
+        }
+        if (slot.fullReportJson.isNotBlank()) {
+            runCatching { lenientJson.decodeFromString<TagInspectionReport>(slot.fullReportJson).ndefRecords }
+                .getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
+        }
+        return emptyList()
+    }
+
+    /** 【模式一：本地回放】在本机直接回放已保存模拟卡槽的完整卡片数据，并可选立即触发动作（无需第二台手机或写卡） */
+    fun replayEmulationSlotLocally(
+        context: Context,
+        slot: EmulationCardSlotEntity,
+        executeActionImmediately: Boolean = false
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.nfcController.setTagEmulationListenMode(false)
+            c.database.emulationCardSlotDao().markOnlyActive(slot.id)
+            val records = resolveSlotNdefRecords(slot)
+            val storedReport = slot.fullReportJson.takeIf { it.isNotBlank() }?.let {
+                runCatching { lenientJson.decodeFromString<TagInspectionReport>(it) }.getOrNull()
+            } ?: c.database.readHistoryDao().findByUid(c.historyAndTemplateRepo.normalizeUid(slot.uidHex))
+                .firstOrNull()?.fullReportJson?.let {
+                    runCatching { lenientJson.decodeFromString<TagInspectionReport>(it) }.getOrNull()
+                }
+
+            val report = storedReport?.copy(cardAlias = slot.slotName)
+                ?: if (records.isNotEmpty()) {
+                    val sim = SelfTapLoopbackEngine.buildLoopbackVirtualTag(records)
+                    c.tagInspector.inspect(sim, cardAlias = slot.slotName).copy(
+                        uidHex = slot.uidHex,
+                        uidColonHex = slot.uidHex.chunked(2).joinToString(":")
+                    )
+                } else {
+                    TagInspectionReport(
+                        timestampMs = System.currentTimeMillis(),
+                        uidHex = slot.uidHex,
+                        uidColonHex = slot.uidHex.chunked(2).joinToString(":"),
+                        uidByteLength = slot.uidHex.length / 2,
+                        manufacturerNameZh = "本地模拟卡槽",
+                        cardAlias = slot.slotName,
+                        tagFamily = TagFamily.MIFARE_CLASSIC_1K,
+                        cardModelDetailZh = "已保存模拟卡槽 (SAK=0x%02X)".format(slot.sakByte),
+                        technologies = listOf("NfcA"),
+                        protocols = listOf("ISO/IEC 14443-3A"),
+                        sakHex = "%02X".format(slot.sakByte and 0xFF),
+                        dataFormatZh = "本地模拟卡槽镜像",
+                        memoryInfo = MemoryInfoSummary(1024, 752, 0, 752, 16, 64, 16),
+                        isPasswordProtected = false,
+                        isReadable = true,
+                        isWritable = false,
+                        isReadOnlyLocked = false,
+                        isEmptyCard = true,
+                        isNdefFormatted = false,
+                        canMakeReadOnly = false,
+                        readableRegionsZh = "卡号 UID 可回放",
+                        writableRegionsZh = "只读快照"
+                    )
+                }
+
+            val classEv = CardProductClassifier.classifyInspectedReportDetailed(report)
+            val decodedAlipay = AlipayTouchAndRingEngine.inspectExistingAlipayRing(report.ndefRecords)
+            val selfDiag = if (report.ndefRecords.isNotEmpty()) {
+                SelfTapLoopbackEngine.diagnoseOnThisPhone(context, report.ndefRecords)
+            } else null
+
+            _uiState.update {
+                it.copy(
+                    emulationRunMode = CardEmulationRunMode.LOCAL_REPLAY,
+                    activeEmulationTier = EmulationActiveTier.NONE,
+                    latestReport = report,
+                    latestReportJson = c.tagInspector.exportReportJson(report),
+                    latestReportSummaryZh = c.tagInspector.formatReportSummaryZh(report),
+                    latestClassificationEvidence = classEv,
+                    latestDecodedAlipayRing = decodedAlipay,
+                    latestSelfTapDiagnosis = selfDiag,
+                    statusBannerZh = "【本地回放】已载入「${slot.slotName}」(${slot.uidHex})" +
+                        if (report.ndefRecords.isNotEmpty()) " · 共 ${report.ndefRecords.size} 条业务记录可直接触发" else " · 纯 UID 门禁快照"
+                )
+            }
+
+            if (executeActionImmediately && report.ndefRecords.isNotEmpty()) {
+                withContext(Dispatchers.Main) {
+                    val execRes = SelfTapLoopbackEngine.executeSelfTapNow(
+                        context = context,
+                        records = report.ndefRecords,
+                        taskOrchestrator = c.taskOrchestrator,
+                        onWorkflowTriggered = { wfId -> executeSavedWorkflowIfTriggered(context, wfId) }
+                    )
+                    _uiState.update { st ->
+                        st.copy(statusBannerZh = execRes.getOrElse { e -> "本地动作触发提示：${e.message}" })
+                    }
+                }
+            }
+        }
+    }
+
+    /** 【模式二：标签仿真】开启对外射频被动监听（自动暂停 ReaderMode + 绑定首选 HCE 路由 + 联动 Android 15+/Root UID） */
+    fun activateEmulationCardSlot(
+        context: Context,
+        slot: EmulationCardSlotEntity,
+        modeOverride: CardEmulationRunMode? = null
+    ) {
+        val targetMode = modeOverride ?: _uiState.value.emulationRunMode
+        if (targetMode == CardEmulationRunMode.LOCAL_REPLAY) {
+            replayEmulationSlotLocally(context, slot, executeActionImmediately = false)
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
             c.database.emulationCardSlotDao().markOnlyActive(slot.id)
-            if (slot.hceNdefHex.isNotBlank()) {
+            val records = resolveSlotNdefRecords(slot)
+            CardEmulationHceService.allowExternalWrite = false
+            if (records.isNotEmpty()) {
+                CardEmulationHceService.emulatedNdefPayload = NdefCodec.encodeModelsToNdefBytes(records)
+            } else if (slot.hceNdefHex.isNotBlank()) {
                 runCatching { CardEmulationHceService.emulatedNdefPayload = slot.hceNdefHex.hexToByteArray() }
-            }
-            // 优先使用 Android 15+ 免 Root 毫秒级模拟，自动回退 Root libnfc
-            val noRootRes = c.noRootUidEmulator.activateNoRootUid(slot.uidHex, slot.sakByte.toByte())
-            val msg = if (noRootRes.isSuccess) {
-                val tier = noRootRes.getOrThrow()
-                _uiState.update { it.copy(activeEmulationTier = tier) }
-                "已激活免 Root 模拟卡槽「${slot.slotName}」(${tier.labelZh})"
             } else {
-                val rootRes = c.rootManager.applyRootUidEmulation(slot.uidHex, slot.sakByte)
-                if (rootRes.isSuccess) _uiState.update { it.copy(activeEmulationTier = EmulationActiveTier.ROOT_LIBNFC_CONF) }
-                rootRes.getOrElse { e -> "已切换 HCE 卡槽 ${slot.slotName}（${e.message}）" }
+                // 即使纯 UID 卡也同步构造一条卡片身份文本载荷供标准 Type-4 HCE 读卡器验证通信
+                CardEmulationHceService.emulatedNdefPayload = NdefCodec.encodeModelsToNdefBytes(
+                    listOf(NdefRecordModel.PlainText("NFCToolbox Emulated Slot: ${slot.slotName} (UID=${slot.uidHex})"))
+                )
             }
-            NfcQuickAppWidget.requestUpdateAll(context, "当前模拟：${slot.slotName} (${slot.uidHex})")
-            _uiState.update { it.copy(statusBannerZh = msg) }
+
+            // 关键：立即暂停主动 ReaderMode 并开启前台 HCE 优先路由，确保外部手机/读卡器贴靠即读！
+            c.nfcController.setTagEmulationListenMode(true)
+
+            val cleanUid = c.historyAndTemplateRepo.normalizeUid(slot.uidHex)
+            val noRootRes = if (cleanUid.length in setOf(8, 14, 20)) {
+                c.noRootUidEmulator.activateNoRootUid(cleanUid, slot.sakByte.toByte())
+            } else Result.failure(IllegalArgumentException("非标准长度 UID"))
+
+            val (tier, msg) = if (noRootRes.isSuccess) {
+                val t = noRootRes.getOrThrow()
+                t to "【标签仿真】已就绪 (${t.labelZh})：请将手机背面贴近门禁读卡器或另一台手机读取「${slot.slotName}」"
+            } else {
+                val rootRes = if (cleanUid.length in setOf(8, 14, 20)) {
+                    c.rootManager.applyRootUidEmulation(cleanUid, slot.sakByte, persistSystemlessModule = false)
+                } else Result.failure(IllegalStateException("跳过"))
+                if (rootRes.isSuccess) {
+                    EmulationActiveTier.ROOT_LIBNFC_CONF to "【标签仿真】Root 固定 UID 已就绪：当前广播「${slot.slotName}」(${slot.uidHex})"
+                } else {
+                    val boundaryNote = if (records.isNotEmpty()) {
+                        "已载入 ${records.size} 条 NDEF 记录，外部手机/读卡器贴近本机背面即可秒读"
+                    } else {
+                        "当前处于标准 HCE 随机 UID 仿真（若刷固定 UID 门禁需 Android 15+ Shizuku 或 Root）"
+                    }
+                    EmulationActiveTier.STANDARD_HCE_ONLY to "【标签仿真】HCE 被动监听已激活：「${slot.slotName}」· $boundaryNote"
+                }
+            }
+            NfcQuickAppWidget.requestUpdateAll(context, "当前仿真：${slot.slotName} (${slot.uidHex})")
+            _uiState.update {
+                it.copy(
+                    emulationRunMode = CardEmulationRunMode.TAG_EMULATION,
+                    activeEmulationTier = tier,
+                    statusBannerZh = msg
+                )
+            }
         }
     }
 
@@ -1296,7 +1590,7 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
 
     // ==================== 7. 八大进阶增强入口：读后实时模拟、本机自刷、支付宝小蓝环、温控节流、多扇区与卡品分类 ====================
 
-    /** 【功能 1】读取完卡片后一键「立即实时模拟」：自动联动 Android 15+ 免Root OEM/NCI -> Root -> 标准 HCE！ */
+    /** 【功能 1】读取完卡片后一键「立即实时模拟」：自动联动标签仿真监听态 + Android 15+ 免Root OEM/NCI -> Root -> 标准 HCE！ */
     fun instantEmulateLatestReadCard(alsoSaveToSlot: Boolean = true) {
         val report = _uiState.value.latestReport
         if (report == null) {
@@ -1304,35 +1598,74 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
             return
         }
         viewModelScope.launch(Dispatchers.IO) {
-            _uiState.update { it.copy(busy = true, statusBannerZh = "正在启动实时模拟 (${report.uidColonHex})...") }
+            _uiState.update { it.copy(busy = true, statusBannerZh = "正在启动标签仿真 (${report.uidColonHex})...") }
+            // 暂停主动读卡轮询以便外部读卡器/手机能检测到本机卡模拟信号
+            c.nfcController.setTagEmulationListenMode(true)
             val res = c.rootManager.instantEmulateInspectedCard(report, c.noRootUidEmulator)
+            val cat = CardProductClassifier.classifyInspectedReport(report)
+            val semanticSlotName = CardProductClassifier.deriveSemanticPrimaryTitle(report)
+            val hceHex = if (report.ndefRecords.isNotEmpty()) {
+                NdefCodec.encodeModelsToNdefBytes(report.ndefRecords).toHexString()
+            } else ""
+            val recordsJson = if (report.ndefRecords.isNotEmpty()) {
+                Json.encodeToString(report.ndefRecords)
+            } else ""
+            val fullJson = c.tagInspector.exportReportJson(report)
+
+            if (alsoSaveToSlot) {
+                val normUid = c.historyAndTemplateRepo.normalizeUid(report.uidHex)
+                val existing = c.database.emulationCardSlotDao().findByUid(normUid)
+                c.database.emulationCardSlotDao().deactivateAll()
+                c.database.emulationCardSlotDao().upsert(
+                    EmulationCardSlotEntity(
+                        id = existing?.id ?: 0,
+                        slotName = semanticSlotName,
+                        uidHex = normUid,
+                        categoryCode = cat,
+                        sakByte = report.sakHex?.toIntOrNull(16) ?: 0x08,
+                        hceNdefHex = hceHex,
+                        fullReportJson = fullJson,
+                        ndefRecordsJson = recordsJson,
+                        isActive = true
+                    )
+                )
+            }
+
             res.onSuccess { (tier, message) ->
-                if (alsoSaveToSlot) {
-                    val cat = CardProductClassifier.classifyInspectedReport(report)
-                    val hceHex = if (report.ndefRecords.isNotEmpty()) {
-                        NdefCodec.encodeModelsToNdefBytes(report.ndefRecords).toHexString()
-                    } else ""
-                    c.database.emulationCardSlotDao().upsert(
-                        EmulationCardSlotEntity(
-                            slotName = report.cardAlias ?: "${report.cardModelDetailZh.take(10)}_${report.uidHex.takeLast(4)}",
-                            uidHex = report.uidHex,
-                            categoryCode = cat,
-                            sakByte = report.sakHex?.toIntOrNull(16) ?: 0x08,
-                            hceNdefHex = hceHex,
-                            isActive = true
-                        )
+                _uiState.update {
+                    it.copy(
+                        busy = false,
+                        emulationRunMode = CardEmulationRunMode.TAG_EMULATION,
+                        activeEmulationTier = tier,
+                        statusBannerZh = "$message（已自动暂停读卡轮询，切入被动监听态）"
                     )
                 }
-                _uiState.update { it.copy(busy = false, activeEmulationTier = tier, statusBannerZh = message) }
             }.onFailure { e ->
-                _uiState.update { it.copy(busy = false, statusBannerZh = "实时模拟提示：${e.message}") }
+                // 即使纯 UID 在无 Root/Android 14 机器上无法固定硬件 UID，也将卡片保存至卡槽并开启 HCE 被动监听演示
+                CardEmulationHceService.allowExternalWrite = false
+                if (report.ndefRecords.isEmpty()) {
+                    CardEmulationHceService.emulatedNdefPayload = NdefCodec.encodeModelsToNdefBytes(
+                        listOf(NdefRecordModel.PlainText("NFCToolbox Card: $semanticSlotName (${report.uidHex})"))
+                    )
+                }
+                _uiState.update {
+                    it.copy(
+                        busy = false,
+                        emulationRunMode = CardEmulationRunMode.TAG_EMULATION,
+                        activeEmulationTier = EmulationActiveTier.STANDARD_HCE_ONLY,
+                        statusBannerZh = "已开启标准 HCE 监听并保存卡槽「$semanticSlotName」（注：${e.message}）"
+                    )
+                }
             }
         }
     }
 
-    /** 停止全部底层卡片模拟并无损还原原机 NFC 快照参数（保障银联云闪付 / Google Wallet 正常使用） */
+    /** 停止全部底层卡片模拟、退出被动监听态恢复主动读卡轮询，并无损还原原机 NFC 快照参数 */
     fun stopAllEmulationAndRestoreDefault() {
         viewModelScope.launch(Dispatchers.IO) {
+            c.nfcController.setTagEmulationListenMode(false)
+            CardEmulationHceService.allowExternalWrite = false
+            c.database.emulationCardSlotDao().deactivateAll()
             val noRootMsg = c.noRootUidEmulator.deactivateAndRestoreNoRootUid().getOrNull()
             val rootMsg = if (_uiState.value.activeEmulationTier == EmulationActiveTier.ROOT_LIBNFC_CONF) {
                 c.rootManager.restoreOriginalNfcConfig().getOrNull()
@@ -1340,7 +1673,7 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
             _uiState.update {
                 it.copy(
                     activeEmulationTier = EmulationActiveTier.NONE,
-                    statusBannerZh = rootMsg ?: noRootMsg ?: "已停用卡片模拟并恢复系统默认 NFC 状态"
+                    statusBannerZh = (rootMsg ?: noRootMsg ?: "已停用标签仿真") + " · 已恢复主动读卡轮询"
                 )
             }
         }
@@ -1559,6 +1892,52 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
 
     fun clearAlipayRingHistory() {
         _uiState.update { it.copy(alipayRingHistory = emptyList(), statusBannerZh = "已清空碰一碰收款码拼接历史记录") }
+    }
+
+    /** 统一应用任意「支付宝碰一下 / 小程序」场景构建结果并进入贴卡即写态 */
+    fun applyAlipaySceneBuildResult(
+        result: Result<AlipayRingBuildResult>,
+        lockPolicy: AlipayTagLockPolicy = _uiState.value.pendingAlipayLockPolicy,
+        password4Hex: String = _uiState.value.pendingAlipayPassword4Hex
+    ) {
+        result.onSuccess { res ->
+            _uiState.update {
+                it.copy(
+                    activeMode = ActiveTagMode.WRITE_ALIPAY_TOUCH_TAG,
+                    latestAlipayRingBuild = res,
+                    pendingWriteRecords = res.records,
+                    pendingWriteBudget = NdefCapacityEstimator.estimateBudget(res.records),
+                    pendingAlipayLockPolicy = lockPolicy,
+                    pendingAlipayPassword4Hex = password4Hex,
+                    alipayRingHistory = prependAlipayHistory(it.alipayRingHistory, res),
+                    statusBannerZh = "已生成「${res.sceneType.titleZh}」待写载荷 (${res.totalType2Bytes}B)，直接贴空白卡即可写入！"
+                )
+            }
+        }.onFailure { e ->
+            _uiState.update { it.copy(statusBannerZh = "生成失败：${e.message}") }
+        }
+    }
+
+    /** 一键生成并准备碰一碰社交/音乐主页名片 */
+    fun prepareSocialHomepageBusinessCard(
+        platform: SocialCardPlatform,
+        rawUrlOrIdInput: String,
+        preferDirectScheme: Boolean = true,
+        includeTargetAppAar: Boolean = true
+    ) {
+        SocialBusinessCardEngine.buildSocialHomepageRecords(
+            platform = platform,
+            rawUrlOrIdInput = rawUrlOrIdInput,
+            preferDirectScheme = preferDirectScheme,
+            includeTargetAppAar = includeTargetAppAar
+        ).onSuccess { records ->
+            prepareWriteRecords(records)
+            _uiState.update {
+                it.copy(statusBannerZh = "已生成「${platform.titleZh}」碰一碰名片 (${records.size} 条记录)，请贴空白 NFC 贴纸写入")
+            }
+        }.onFailure { e ->
+            _uiState.update { it.copy(statusBannerZh = e.message ?: "生成社交名片失败") }
+        }
     }
 
     private fun prependAlipayHistory(
@@ -2280,6 +2659,128 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
     fun deleteReadHistoryItem(id: Long) {
         viewModelScope.launch(Dispatchers.IO) {
             c.database.readHistoryDao().deleteById(id)
+        }
+    }
+
+    fun deleteReadHistoryBatch(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            c.historyAndTemplateRepo.deleteReadHistoryBatch(ids)
+            _uiState.update { it.copy(statusBannerZh = "已批量删除 ${ids.size} 张卡片记录") }
+        }
+    }
+
+    fun assignReadHistoryCategoryBatch(ids: List<Long>, categoryCode: String) {
+        if (ids.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            c.historyAndTemplateRepo.updateReadCategoryBatch(ids, categoryCode)
+            val catName = CardProductClassifier.categoryNameOf(categoryCode)
+            _uiState.update { it.copy(statusBannerZh = "已将所选 ${ids.size} 张卡片移动至「$catName」") }
+        }
+    }
+
+    fun deduplicateWalletReadHistoryNow() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val removed = c.historyAndTemplateRepo.deduplicateAllReadHistoryByUid()
+            _uiState.update {
+                it.copy(
+                    statusBannerZh = if (removed > 0) "已完成卡号去重合并，清理重复记录 $removed 条"
+                    else "当前卡包无重复 UID 记录，所有卡片均唯一"
+                )
+            }
+        }
+    }
+
+    suspend fun exportSelectedReadHistory(ids: List<Long>, format: HistoryExportFormat): String =
+        withContext(Dispatchers.IO) { c.historyAndTemplateRepo.exportSelectedReadHistory(ids, format) }
+
+    suspend fun exportSelectedWalletCardsPackage(
+        ids: List<Long>,
+        password: String
+    ): Result<Pair<String, ByteArray>> = withContext(Dispatchers.IO) {
+        val scope = BackupScopeFilter(
+            modules = setOf(BackupDataModule.CATEGORIES, BackupDataModule.READ_HISTORY, BackupDataModule.ALIASES),
+            onlyReadHistoryIds = ids.takeIf { it.isNotEmpty() }?.toSet()
+        )
+        if (password.isBlank()) {
+            c.backupManager.exportSelectivePlainJson(scope, currentAuxiliaryVaultItems()).map { json ->
+                "nfctoolbox_cards_${System.currentTimeMillis() / 1000}.json" to json.toByteArray(Charsets.UTF_8)
+            }
+        } else {
+            c.backupManager.createSelectiveEncryptedBackup(password, scope, currentAuxiliaryVaultItems()).map { enc ->
+                "nfctoolbox_cards_${System.currentTimeMillis() / 1000}.nfcbak" to enc
+            }
+        }
+    }
+
+    /** 自动识别并导入卡片包（自动兼容无密码明文 `.json` 快照、读卡报表数组 JSON、以及任意非空口令的 `.nfcbak` 加密包） */
+    fun importWalletCardsAutoFormat(rawBytes: ByteArray, password: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(busy = true, statusBannerZh = "正在导入卡片数据并执行 UID 去重合并...") }
+            val magic = if (rawBytes.size >= 8) String(rawBytes.copyOfRange(0, 8), Charsets.US_ASCII) else ""
+            if (magic == "NFCBAK01") {
+                if (password.isEmpty()) {
+                    _uiState.update { it.copy(busy = false, statusBannerZh = "检测到 .nfcbak 加密文件，请输入导入密码（支持任意长度和字符）") }
+                    return@launch
+                }
+                c.backupManager.restoreSelectiveEncryptedBackup(
+                    nfcbakBytes = rawBytes,
+                    password = password,
+                    modulesToRestore = null,
+                    strategy = RestoreConflictStrategy.MERGE_UPSERT
+                ).onSuccess { snap ->
+                    applyRestoredAuxiliaryItems(snap, null, RestoreConflictStrategy.MERGE_UPSERT)
+                    _uiState.update {
+                        it.copy(
+                            busy = false,
+                            statusBannerZh = "加密备份导入完成（已自动按 UID 合并去重）：卡片 ${snap.readHistory.size} 张、卡槽 ${snap.emulationSlots.size} 个"
+                        )
+                    }
+                }.onFailure { e ->
+                    _uiState.update { it.copy(busy = false, statusBannerZh = "解密导入失败：${e.message}") }
+                }
+            } else {
+                val text = runCatching { String(rawBytes, Charsets.UTF_8).trim() }.getOrDefault("")
+                if (text.startsWith("[")) {
+                    // 兼容直接导入 HistoryFormatter 导出的 ExportedHistoryItem 数组 JSON
+                    runCatching {
+                        val exportedList = lenientJson.decodeFromString<List<ExportedHistoryItem>>(text)
+                        var count = 0
+                        for (item in exportedList) {
+                            val rep = item.report
+                            if (rep != null) {
+                                c.historyAndTemplateRepo.recordTagRead(rep, item.remark, item.categoryCode)
+                                count++
+                            }
+                        }
+                        count
+                    }.onSuccess { cnt ->
+                        _uiState.update { it.copy(busy = false, statusBannerZh = "已从报表 JSON 导入并去重合并 $cnt 张卡片") }
+                    }.onFailure { e ->
+                        _uiState.update { it.copy(busy = false, statusBannerZh = "解析卡片数组 JSON 失败：${e.message}") }
+                    }
+                } else {
+                    c.backupManager.restoreSelectivePlainJson(
+                        rawJson = text,
+                        modulesToRestore = null,
+                        strategy = RestoreConflictStrategy.MERGE_UPSERT
+                    ).onSuccess { snap ->
+                        applyRestoredAuxiliaryItems(snap, null, RestoreConflictStrategy.MERGE_UPSERT)
+                        _uiState.update {
+                            it.copy(busy = false, statusBannerZh = "明文 JSON 导入完成（已按 UID 去重）：卡片 ${snap.readHistory.size} 张")
+                        }
+                    }.onFailure { e ->
+                        _uiState.update { it.copy(busy = false, statusBannerZh = "导入卡片文件失败：${e.message}") }
+                    }
+                }
+            }
+        }
+    }
+
+    fun saveBatchItemsToEmulationSlots(items: List<ReadHistoryEntity>) {
+        viewModelScope.launch(Dispatchers.IO) {
+            items.forEach { item -> saveHistoryItemToEmulationSlot(item) }
+            _uiState.update { it.copy(statusBannerZh = "已批量将 ${items.size} 张卡片同步至模拟卡槽") }
         }
     }
 

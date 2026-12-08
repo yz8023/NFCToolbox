@@ -11,6 +11,8 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.Serializable
 
@@ -122,7 +124,7 @@ data class TaskWorkflowEntity(
     val updatedAtMs: Long = System.currentTimeMillis()
 )
 
-/** 多卡槽门禁/功能卡模拟钱包表（同时服务免 Root Android 15+、Root libnfc 与标准 HCE） */
+/** 多卡槽门禁/功能卡模拟钱包表（同时服务本地回放、免 Root Android 15+、Root libnfc 与标准 HCE 标签仿真） */
 @Serializable
 @Entity(tableName = "emulation_card_slots")
 data class EmulationCardSlotEntity(
@@ -132,6 +134,8 @@ data class EmulationCardSlotEntity(
     val categoryCode: String = "ACCESS_DOOR",
     val sakByte: Int = 0x08,
     val hceNdefHex: String = "",
+    val fullReportJson: String = "",
+    val ndefRecordsJson: String = "",
     val isActive: Boolean = false,
     val createdAtMs: Long = System.currentTimeMillis()
 )
@@ -171,6 +175,12 @@ interface ReadHistoryDao {
     @Query("SELECT * FROM read_history ORDER BY timestampMs DESC")
     suspend fun listAll(): List<ReadHistoryEntity>
 
+    @Query("SELECT * FROM read_history WHERE uidHex = :uidHex ORDER BY timestampMs DESC")
+    suspend fun findByUid(uidHex: String): List<ReadHistoryEntity>
+
+    @Query("SELECT * FROM read_history WHERE id IN (:ids) ORDER BY timestampMs DESC")
+    suspend fun listByIds(ids: List<Long>): List<ReadHistoryEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: ReadHistoryEntity): Long
 
@@ -183,11 +193,27 @@ interface ReadHistoryDao {
     @Query("UPDATE read_history SET categoryCode = :categoryCode WHERE id = :id")
     suspend fun updateCategory(id: Long, categoryCode: String)
 
+    @Query("UPDATE read_history SET categoryCode = :categoryCode WHERE id IN (:ids)")
+    suspend fun updateCategoryBatch(ids: List<Long>, categoryCode: String)
+
     @Query("UPDATE read_history SET fullReportJson = :fullReportJson, cardTypeZh = :cardTypeZh, uidHex = :uidHex, remark = :remark WHERE id = :id")
     suspend fun updateFullRecord(id: Long, uidHex: String, cardTypeZh: String, remark: String, fullReportJson: String)
 
+    @Query("UPDATE read_history SET timestampMs = :timestampMs, cardTypeZh = :cardTypeZh, categoryCode = :categoryCode, remark = :remark, fullReportJson = :fullReportJson WHERE id = :id")
+    suspend fun updateMergedRecord(
+        id: Long,
+        timestampMs: Long,
+        cardTypeZh: String,
+        categoryCode: String,
+        remark: String,
+        fullReportJson: String
+    )
+
     @Query("DELETE FROM read_history WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM read_history WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
 
     @Query("DELETE FROM read_history")
     suspend fun clearAll()
@@ -354,6 +380,9 @@ interface EmulationCardSlotDao {
     @Query("SELECT * FROM emulation_card_slots WHERE isActive = 1 LIMIT 1")
     suspend fun getActiveSlot(): EmulationCardSlotEntity?
 
+    @Query("SELECT * FROM emulation_card_slots WHERE uidHex = :uidHex LIMIT 1")
+    suspend fun findByUid(uidHex: String): EmulationCardSlotEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: EmulationCardSlotEntity): Long
 
@@ -389,7 +418,7 @@ interface EmulationCardSlotDao {
         TaskWorkflowEntity::class,
         EmulationCardSlotEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -408,13 +437,24 @@ abstract class AppDatabase : RoomDatabase() {
         @Volatile
         private var instance: AppDatabase? = null
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE emulation_card_slots ADD COLUMN fullReportJson TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE emulation_card_slots ADD COLUMN ndefRecordsJson TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
                     "nfc_toolbox.db"
-                ).fallbackToDestructiveMigration().build().also { instance = it }
+                )
+                    .addMigrations(MIGRATION_3_4)
+                    .fallbackToDestructiveMigration()
+                    .build()
+                    .also { instance = it }
             }
     }
 }

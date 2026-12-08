@@ -793,15 +793,37 @@ fun VaultBackupScreen(
         }
     }
 
+    val createPlainJsonDocLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val filter = BackupScopeFilter(modules = selectedModules)
+                viewModel.exportSelectivePlainJsonBackup(filter).onSuccess { json ->
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                    }
+                }
+            }
+        }
+    }
+
     val openDocLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
             val bytes = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
             if (bytes != null) {
-                pendingEncryptedBytes = bytes
-                if (password.length >= 4) {
-                    viewModel.previewEncryptedVaultBackup(bytes, password)
+                val isEnc = bytes.size >= 8 && String(bytes.copyOfRange(0, 8), Charsets.US_ASCII) == "NFCBAK01"
+                if (isEnc) {
+                    pendingEncryptedBytes = bytes
+                    if (password.isNotEmpty()) {
+                        viewModel.previewEncryptedVaultBackup(bytes, password)
+                    }
+                } else {
+                    // 自动识别用户选中的明文 .json 备份文件并弹出恢复预览框
+                    pendingEncryptedBytes = null
+                    plainJsonPreview = runCatching { String(bytes, Charsets.UTF_8) }.getOrNull()
                 }
             }
         }
@@ -817,14 +839,14 @@ fun VaultBackupScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionHeader(
                         title = "离线加密保险箱 (.nfcbak v4 · PBKDF2 + AES-256-GCM)",
-                        subtitle = "100% 本地离线加解密，支持全量备份与 13 大数据模块细粒度勾选部分导出/选择性恢复",
+                        subtitle = "100% 本地离线加解密，支持任意口令长度与字符（含单字符口令）及免密 JSON 导出导入",
                         icon = Icons.Outlined.EnhancedEncryption
                     )
 
                     TextField(
                         value = password,
                         onValueChange = { password = it },
-                        label = "保险箱加解密口令（至少 4 位字符）",
+                        label = "保险箱加解密口令（任意长度与字符，明文 JSON 可留空）",
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -865,7 +887,7 @@ fun VaultBackupScreen(
                                 val suffix = if (selectedModules.size == BackupDataModule.entries.size) "full" else "partial"
                                 createDocLauncher.launch("nfctoolbox_${suffix}_backup.nfcbak")
                             },
-                            enabled = password.length >= 4 && selectedModules.isNotEmpty(),
+                            enabled = password.isNotEmpty() && selectedModules.isNotEmpty(),
                             variant = ButtonVariant.Primary,
                             modifier = Modifier.weight(1f)
                         ) {
@@ -874,7 +896,15 @@ fun VaultBackupScreen(
                             Text("导出加密 .nfcbak")
                         }
                         TextButton(
-                            text = "导出明文 JSON",
+                            text = "导出文件 .json",
+                            enabled = selectedModules.isNotEmpty(),
+                            onClick = {
+                                val suffix = if (selectedModules.size == BackupDataModule.entries.size) "full" else "partial"
+                                createPlainJsonDocLauncher.launch("nfctoolbox_${suffix}_backup.json")
+                            }
+                        )
+                        TextButton(
+                            text = "预览 JSON",
                             enabled = selectedModules.isNotEmpty(),
                             onClick = {
                                 scope.launch {
@@ -898,7 +928,7 @@ fun VaultBackupScreen(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(
-                            text = "① 选择 .nfcbak 文件预览",
+                            text = "① 选择 .nfcbak / .json",
                             onClick = { openDocLauncher.launch(arrayOf("*/*")) },
                             modifier = Modifier.weight(1f)
                         )
@@ -913,7 +943,7 @@ fun VaultBackupScreen(
                                     )
                                 }
                             },
-                            enabled = pendingEncryptedBytes != null && password.length >= 4,
+                            enabled = pendingEncryptedBytes != null && password.isNotEmpty(),
                             variant = ButtonVariant.Primary,
                             modifier = Modifier.weight(1f)
                         ) { Text("② 按勾选模块恢复") }

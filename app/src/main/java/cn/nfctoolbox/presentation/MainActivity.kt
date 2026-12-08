@@ -19,12 +19,14 @@ import cn.nfctoolbox.NfcToolboxApp
 import cn.nfctoolbox.presentation.ui.MainNavTab
 import cn.nfctoolbox.presentation.ui.NfcToolboxMainApp
 import cn.nfctoolbox.presentation.ui.SubToolRoute
+import cn.nfctoolbox.zeroui.data.LocaleHelper
+import cn.nfctoolbox.zeroui.settings.languageOf
 
 /**
  * 宿主 Activity：
- * - 完整接管 Android NFC ReaderMode / ForegroundDispatch 与 Android 15+ 免 Root 前台射频生命周期；
+ * - 完整接管 Android NFC ReaderMode / 被动标签仿真监听态切换，以及 Android 15+ 免 Root 前台射频生命周期；
  * - 接管 USB OTG 读卡器热插拔自动握手、桌面长按快捷方式直达路由与 `nfctoolbox://task/...` 自动化编排触发；
- * - 承载 Jetpack Compose + Material 3 全量中文正式界面（`NfcToolboxMainApp`）。
+ * - 承载 1:1 NEW-UI (`ZeroTheme` / `ShellGlassHost`) 个性化外观与全量中文界面 (`NfcToolboxMainApp`)。
  */
 class MainActivity : ComponentActivity() {
 
@@ -38,15 +40,23 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestMultiplePermissions()
     ) { /* 蓝牙外设扫描权限结果由 ExternalHardwareScreen / ViewModel 按需感知 */ }
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(LocaleHelper.wrap(newBase, languageOf(newBase)))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+
+        val zeroRepo = appContainer.zeroSettings
+
         requestOptionalBlePermissionsIfNeeded()
         handleIncomingIntent(intent)
 
         setContent {
             NfcToolboxMainApp(
                 viewModel = viewModel,
+                zeroSettings = zeroRepo,
                 initialTab = requestedInitialTab,
                 initialSubRoute = requestedInitialSubRoute
             )

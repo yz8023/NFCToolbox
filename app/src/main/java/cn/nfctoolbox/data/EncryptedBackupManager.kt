@@ -157,7 +157,7 @@ object EncryptedBackupCodec {
     private val prettyJson = Json { ignoreUnknownKeys = true; encodeDefaults = true; prettyPrint = true }
 
     fun encryptVaultToBytes(snapshot: FullVaultSnapshot, password: String): ByteArray {
-        require(password.length >= 4) { "加密口令至少需要 4 个字符" }
+        require(password.isNotEmpty()) { "请输入加密口令（支持任意长度和字符，若无需口令可选择明文 JSON 导出）" }
         val rng = SecureRandom()
         val salt = ByteArray(16).also { rng.nextBytes(it) }
         val iv = ByteArray(12).also { rng.nextBytes(it) }
@@ -288,7 +288,11 @@ object EncryptedBackupCodec {
 
     private fun deriveAesKey(password: String, salt: ByteArray): SecretKeySpec {
         val spec = PBEKeySpec(password.toCharArray(), salt, PBKDF2_ITERATIONS, KEY_LENGTH_BITS)
-        val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+        val factory = runCatching {
+            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+        }.getOrElse {
+            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA1")
+        }
         val keyBytes = factory.generateSecret(spec).encoded
         return SecretKeySpec(keyBytes, "AES")
     }
@@ -417,8 +421,33 @@ class EncryptedBackupManager(private val db: AppDatabase) {
         }
 
         if (BackupDataModule.READ_HISTORY in effectiveModules) {
-            if (replace) db.readHistoryDao().clearAll()
-            if (filtered.readHistory.isNotEmpty()) db.readHistoryDao().insertAll(filtered.readHistory)
+            if (replace) {
+                db.readHistoryDao().clearAll()
+            }
+            if (filtered.readHistory.isNotEmpty()) {
+                for (incoming in filtered.readHistory) {
+                    val normUid = incoming.uidHex.uppercase().replace(" ", "").replace(":", "")
+                    val existing = if (normUid.isNotBlank()) db.readHistoryDao().findByUid(normUid) else emptyList()
+                    if (existing.isEmpty()) {
+                        db.readHistoryDao().insert(incoming.copy(id = 0, uidHex = normUid.ifBlank { incoming.uidHex }))
+                    } else {
+                        val primary = existing.first()
+                        val mergedRemark = incoming.remark.ifBlank { primary.remark }
+                        val useIncoming = incoming.timestampMs >= primary.timestampMs
+                        db.readHistoryDao().updateMergedRecord(
+                            id = primary.id,
+                            timestampMs = maxOf(incoming.timestampMs, primary.timestampMs),
+                            cardTypeZh = if (useIncoming) incoming.cardTypeZh else primary.cardTypeZh,
+                            categoryCode = if (useIncoming) incoming.categoryCode else primary.categoryCode,
+                            remark = mergedRemark,
+                            fullReportJson = if (useIncoming) incoming.fullReportJson else primary.fullReportJson
+                        )
+                        if (existing.size > 1) {
+                            db.readHistoryDao().deleteByIds(existing.drop(1).map { it.id })
+                        }
+                    }
+                }
+            }
         }
 
         if (BackupDataModule.WRITE_HISTORY in effectiveModules) {
