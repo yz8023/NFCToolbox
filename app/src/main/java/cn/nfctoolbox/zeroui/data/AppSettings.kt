@@ -8,6 +8,7 @@ import com.zeroui.kit.theme.CardMaterial
 import com.zeroui.kit.theme.GlassMode
 import com.zeroui.kit.theme.MotionMode
 import com.zeroui.kit.theme.ThemeSettings
+import com.zeroui.kit.theme.TopBarStyle
 import com.zeroui.kit.theme.UiStyle
 import cn.nfctoolbox.zeroui.settings.AppearanceExtras
 import cn.nfctoolbox.zeroui.settings.KeyColorFromBackground
@@ -32,15 +33,15 @@ data class AppSettings(
     val reduceMotion: MotionMode = MotionMode.System,
     val glassMode: GlassMode = GlassMode.Liquid,
     val glassIntensity: Int = 100,
-    val glassBlurRadiusDp: Float = 8f,
-    val glassRefractionHeightDp: Float = 16f,
-    val glassRefractionAmountDp: Float = 24f,
-    val glassTintAlpha: Float = 0.35f,
-    val glassBorderAlpha: Float = 1f,
+    val glassBlurRadiusDp: Float = 16f,
+    val glassRefractionHeightDp: Float = 12f,
+    val glassRefractionAmountDp: Float = 16f,
+    val glassTintAlpha: Float = 0.72f,
+    val glassBorderAlpha: Float = 0.55f,
     val glassVibrancy: Boolean = true,
-    val glassChromatic: Boolean = true,
+    val glassChromatic: Boolean = false,
     /** Micro-dye of the theme colour into glass surfaces (0..0.5). */
-    val glassPrimaryMix: Float = 0.12f,
+    val glassPrimaryMix: Float = 0.05f,
     /**
      * Theme link: when true all appearance parameters are shared by the three
      * glass themes; when false each theme keeps its own config (StyleArchive).
@@ -54,7 +55,7 @@ data class AppSettings(
     val predictiveBack: PredictiveBackMode = PredictiveBackMode.Custom,
     val iconStyle: SettingIconStyle = SettingIconStyle.Filled,
     val homeBackground: String = "",
-    val homeBackgroundDim: Int = 40,
+    val homeBackgroundDim: Int = 52,
     val wallpaperSource: WallpaperSource = WallpaperSource.Local,
     val wallpaperUrl: String = "",
     val wallpaperCache: Boolean = true,
@@ -81,6 +82,8 @@ data class AppSettings(
     val chromeMigrated: Boolean = false,
     /** One-time v9 UI scale migration marker (see [migratedScale]). */
     val scaleMigrated: Boolean = false,
+    /** One-time v1.3.2 legibility & comfort migration marker (see [migratedLegibility]). */
+    val legibilityMigrated: Boolean = false,
 )
 
 /**
@@ -112,6 +115,32 @@ fun AppSettings.migratedScale(): AppSettings {
     if (scaleMigrated) return this
     if (extras.uiScale != 100) return copy(scaleMigrated = true)
     return copy(extras = extras.copy(uiScale = 95), scaleMigrated = true)
+}
+
+/**
+ * One-time v1.3.2 legibility upgrade pass: boosts overly transparent glass defaults
+ * and switches oversized Large top bars to Compact while keeping explicit user tweaks intact.
+ */
+fun AppSettings.migratedLegibility(): AppSettings {
+    if (legibilityMigrated) return this
+    val upgradedTint = if (glassTintAlpha <= 0.4f) 0.72f else glassTintAlpha
+    val upgradedBlur = if (glassBlurRadiusDp <= 8f) 16f else glassBlurRadiusDp
+    val upgradedMix = if (glassPrimaryMix == 0.12f) 0.05f else glassPrimaryMix
+    val upgradedDim = if (homeBackgroundDim == 40) 52 else homeBackgroundDim
+    val upgradedExtras = if (extras.topBar == TopBarStyle.Large) {
+        extras.copy(topBar = TopBarStyle.Compact)
+    } else {
+        extras
+    }
+    return copy(
+        glassBlurRadiusDp = upgradedBlur,
+        glassTintAlpha = upgradedTint,
+        glassChromatic = false,
+        glassPrimaryMix = upgradedMix,
+        homeBackgroundDim = upgradedDim,
+        extras = upgradedExtras,
+        legibilityMigrated = true,
+    )
 }
 
 /** Returns a copy with default appearance values and every other field unchanged. */

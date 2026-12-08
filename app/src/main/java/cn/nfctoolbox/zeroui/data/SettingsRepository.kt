@@ -108,7 +108,7 @@ class SettingsRepository(
         SettingsCodec.decode(storage.read()) { raw, cause ->
             storage.backup(raw)
             onCorrupt(cause)
-        }.migratedChrome().migratedScale(),
+        }.migratedChrome().migratedScale().migratedLegibility(),
     )
 
     val settings: StateFlow<AppSettings> = state.asStateFlow()

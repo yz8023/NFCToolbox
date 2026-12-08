@@ -7,12 +7,14 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.*
@@ -21,6 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,6 +54,7 @@ import com.zeroui.kit.components.HorizontalDivider
 import com.zeroui.kit.components.Icon
 import com.zeroui.kit.components.IconButton
 import com.zeroui.kit.components.LoadingIndicator
+import com.zeroui.kit.components.ManagedBottomSheet
 import com.zeroui.kit.components.ManagedDialog
 import com.zeroui.kit.components.SegmentedTabs
 import com.zeroui.kit.components.SwitchPreference
@@ -610,6 +614,24 @@ fun AlipayBlueRingScreen(
     }
 }
 
+private data class CreativeWorkshopToolSpec(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val icon: ImageVector
+)
+
+private val CreativeWorkshopTools = listOf(
+    CreativeWorkshopToolSpec("SOCIAL_CARD", "社交名片", "9大社交与音乐主页", Icons.Outlined.FolderShared),
+    CreativeWorkshopToolSpec("LAUNCH_APP_PRO", "应用直达", "本机选应用·备用下载", Icons.Outlined.Apps),
+    CreativeWorkshopToolSpec("MINI_PROGRAM_QUICK", "小程序贴", "支付宝·微信·Scheme", Icons.Outlined.IntegrationInstructions),
+    CreativeWorkshopToolSpec("NFC_TEXT_NOTE", "留言便签", "实时测算芯片可写字数", Icons.Outlined.EditNote),
+    CreativeWorkshopToolSpec("MUSIC_SCHEME", "音乐唱片", "歌单口令转一碰即播", Icons.Outlined.Album),
+    CreativeWorkshopToolSpec("PARKING", "挪车电话贴", "一碰拨号·双保险二维码", Icons.Outlined.DirectionsCar),
+    CreativeWorkshopToolSpec("XIAOMI_HUAWEI", "跨端协同", "小米妙享·鸿蒙一碰连", Icons.Outlined.DevicesOther),
+    CreativeWorkshopToolSpec("CAPSULE", "私密胶囊", "AES-256 离线口令加密", Icons.Outlined.EnhancedEncryption)
+)
+
 @Composable
 fun WriteEcosystemScreen(
     viewModel: NfcToolboxViewModel,
@@ -627,10 +649,10 @@ fun WriteEcosystemScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 6.dp)
+                .padding(horizontal = 16.dp, vertical = 6.dp)
         ) {
             SegmentedTabs(
-                labels = listOf("高频场景直写", "标准 NDEF 编排", "芯片维护·批量"),
+                labels = listOf("场景快写", "记录编排", "维护批量"),
                 selectedIndex = subTab,
                 onSelected = { subTab = it },
                 modifier = Modifier.fillMaxWidth()
@@ -641,39 +663,40 @@ fun WriteEcosystemScreen(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 4.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                cornerRadius = 14.dp,
+                insideMargin = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        Icons.AutoMirrored.Outlined.PlaylistAddCheck,
-                        contentDescription = null,
-                        tint = colors.accent,
-                        modifier = Modifier.size(20.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(colors.accent)
                     )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "待写就绪 · 请贴空白 NFC 卡 (${uiState.pendingWriteRecords.size} 条 / ${uiState.pendingWriteBudget?.type2TlvTotalBytes ?: 0}B)",
-                            style = ZeroTheme.typography.label,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = uiState.pendingWriteRecords.joinToString(" + ") { it.categoryTitleZh },
-                            style = ZeroTheme.typography.caption,
-                            color = colors.contentMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Text(
+                        text = "待写 ${uiState.pendingWriteRecords.size} 条 (${uiState.pendingWriteBudget?.type2TlvTotalBytes ?: 0}B)",
+                        style = ZeroTheme.typography.caption,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.content
+                    )
+                    Text(
+                        text = uiState.pendingWriteRecords.joinToString(" + ") { it.categoryTitleZh },
+                        style = ZeroTheme.typography.caption,
+                        color = colors.contentMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
                     ZeroActionChip(
-                        label = "本机自刷",
+                        label = "自刷",
                         onClick = { viewModel.executeSelfTapOnThisPhone(context, uiState.pendingWriteRecords) }
                     )
                     ZeroActionChip(
-                        label = "HCE发卡",
+                        label = "发卡",
                         onClick = { viewModel.shareRecordsViaPhoneHce(uiState.pendingWriteRecords) }
                     )
                 }
@@ -696,7 +719,8 @@ private fun CleanCategorizedEcosystemSubScreen(
 ) {
     val context = LocalContext.current
     val colors = ZeroTheme.colors
-    var expandedToolPanel by remember { mutableStateOf<String?>(null) }
+    var activeWorkshopToolId by remember { mutableStateOf<String?>(null) }
+    var showLocationFineTune by remember { mutableStateOf(false) }
     var showScenePrincipleDialog by remember { mutableStateOf(false) }
 
     var shareInput by remember { mutableStateOf("") }
@@ -725,7 +749,7 @@ private fun CleanCategorizedEcosystemSubScreen(
                 }
             }
         } else {
-            Toast.makeText(context, "请授予位置权限以一键获取当前坐标", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "请授予位置权限以获取当前坐标", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -764,7 +788,7 @@ private fun CleanCategorizedEcosystemSubScreen(
 
     var capsulePlain by remember { mutableStateOf("") }
     var capsulePwd by remember { mutableStateOf("") }
-    var capsuleHint by remember { mutableStateOf("应急备忘私密胶囊") }
+    var capsuleHint by remember { mutableStateOf("应急备忘") }
 
     var nfcNoteText by remember { mutableStateOf("") }
 
@@ -797,54 +821,59 @@ private fun CleanCategorizedEcosystemSubScreen(
                 appPkgInput = picked.packageName
                 appDisplayNameInput = picked.appName
                 showInstalledAppPicker = false
-                Toast.makeText(context, "已选应用：${picked.appName} (${picked.packageName})", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "已选应用：${picked.appName}", Toast.LENGTH_SHORT).show()
             }
         )
     }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 HeroWorkbenchCard(
                     modifier = Modifier.weight(1f),
                     title = "支付宝碰一下",
-                    subtitle = "支付·红包·加好友·取快递·点餐·小程序",
-                    badge = "全场景6合1",
+                    subtitle = "收款 · 红包 · 小程序",
+                    badge = "六合一",
                     icon = Icons.Outlined.Payments,
-                    accentPrimary = true,
                     onClick = { onOpenSubTool(SubToolRoute.ALIPAY_BLUE_RING) }
                 )
                 HeroWorkbenchCard(
                     modifier = Modifier.weight(1f),
                     title = "Wi-Fi 一碰连",
-                    subtitle = "左扫周围热点 · 右取本机保存密码",
-                    badge = "免装App即连",
+                    subtitle = "扫热点 · 免密即连",
+                    badge = "免装即连",
                     icon = Icons.Outlined.Wifi,
-                    accentPrimary = true,
                     onClick = { onOpenSubTool(SubToolRoute.WIFI_QUICK_CONNECT) }
                 )
             }
         }
 
-        // 一键当前定位打卡 / 地图导航直写快捷专卡
         item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                insideMargin = PaddingValues(18.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     SectionHeader(
-                        title = "一键定位 & 地图导航 NFC 标签",
+                        title = "定位与导航贴",
                         subtitle = uiState.latestDeviceLocation?.let { loc ->
-                            "最近定位：${loc.formattedLat}, ${loc.formattedLon}" +
-                                (loc.accuracyMeters?.let { " (±${it.toInt()}m)" }.orEmpty()) +
+                            "${loc.formattedLat}, ${loc.formattedLon}" +
                                 (if (loc.resolvedPlaceLabel.isNotBlank()) " · ${loc.resolvedPlaceLabel}" else "")
-                        } ?: "一键读取手机当前 GPS/融合定位经纬度，即刻写入标准 geo: 坐标点或高德/百度/腾讯地图一碰导航贴",
-                        icon = Icons.Outlined.Place
+                        } ?: "获取当前经纬度，一键生成坐标点或路线导航贴",
+                        icon = Icons.Outlined.Place,
+                        trailing = {
+                            ZeroActionChip(
+                                label = if (showLocationFineTune) "收起精调" else "手动调坐标",
+                                onClick = { showLocationFineTune = !showLocationFineTune }
+                            )
+                        }
                     )
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(
                             onClick = { requestOrFetchCurrentLocation(NfcToolboxViewModel.CurrentLocationWriteKind.STANDARD_GEO_POINT) },
                             enabled = !uiState.locationFetching,
@@ -856,43 +885,26 @@ private fun CleanCategorizedEcosystemSubScreen(
                             } else {
                                 Icon(Icons.Outlined.Place, contentDescription = null, modifier = Modifier.size(16.dp))
                             }
-                            Spacer(Modifier.width(4.dp))
-                            Text("一键写入当前定位")
+                            Spacer(Modifier.width(5.dp))
+                            Text("写入当前坐标")
                         }
                         Button(
                             onClick = { requestOrFetchCurrentLocation(NfcToolboxViewModel.CurrentLocationWriteKind.MAP_NAVIGATION_DEST) },
                             enabled = !uiState.locationFetching,
+                            variant = ButtonVariant.Secondary,
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(Icons.Outlined.Radar, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("当前位置设为导航贴")
+                            Spacer(Modifier.width(5.dp))
+                            Text("设为导航终点")
                         }
                     }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        ZeroActionChip(
-                            label = if (expandedToolPanel == "NAV_HOME") "收起坐标精调" else "展开坐标与地图选择",
-                            leadingIcon = Icons.Outlined.Place,
-                            onClick = { expandedToolPanel = if (expandedToolPanel == "NAV_HOME") null else "NAV_HOME" }
-                        )
-                        ZeroActionChip(
-                            label = "仅填入当前经纬度",
-                            onClick = {
-                                expandedToolPanel = "NAV_HOME"
-                                requestOrFetchCurrentLocation(null)
-                            }
-                        )
-                    }
-
-                    if (expandedToolPanel == "NAV_HOME") {
+                    if (showLocationFineTune) {
                         HorizontalDivider()
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             MapVendor.entries.forEach { v ->
                                 ZeroSelectableChip(
@@ -901,33 +913,37 @@ private fun CleanCategorizedEcosystemSubScreen(
                                     onClick = { mapVendor = v }
                                 )
                             }
+                            ZeroActionChip(
+                                label = "填入定位",
+                                onClick = { requestOrFetchCurrentLocation(null) }
+                            )
                         }
                         TextField(
                             value = homeName,
                             onValueChange = { homeName = it },
-                            label = "地点或目的地名称（如：温暖的家 / 停车位 B2-08）",
+                            label = "地点备注（如：家 / 车位 B2-08）",
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             TextField(
                                 value = homeLat,
                                 onValueChange = { homeLat = it },
-                                label = "纬度 Latitude",
+                                label = "纬度",
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
                             )
                             TextField(
                                 value = homeLon,
                                 onValueChange = { homeLon = it },
-                                label = "经度 Longitude",
+                                label = "经度",
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
                             )
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             TextButton(
-                                text = "生成标准 geo: 坐标标签",
+                                text = "生成坐标贴",
                                 onClick = {
                                     val lat = homeLat.toDoubleOrNull() ?: 31.2304
                                     val lon = homeLon.toDoubleOrNull() ?: 121.4737
@@ -938,7 +954,7 @@ private fun CleanCategorizedEcosystemSubScreen(
                                 modifier = Modifier.weight(1f)
                             )
                             TextButton(
-                                text = "生成${mapVendor.labelZh}导航贴",
+                                text = "生成${mapVendor.labelZh}导航",
                                 variant = ButtonVariant.Primary,
                                 onClick = {
                                     val lat = homeLat.toDoubleOrNull() ?: 31.2304
@@ -963,48 +979,17 @@ private fun CleanCategorizedEcosystemSubScreen(
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                onClick = { showScenePrincipleDialog = true },
-                contentPadding = PaddingValues(12.dp)
+                insideMargin = PaddingValues(18.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        Icons.Outlined.Info,
-                        contentDescription = null,
-                        tint = colors.accent,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "贴卡必读：为什么有的「回家」场景卡手机刷了没反应？",
-                            style = ZeroTheme.typography.label,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "• 标准协议卡（Wi-Fi / 支付宝 / 地理位置 geo: / 地图导航 / 拨号）：任何安卓手机解锁一碰即触发，无需安装本软件。\n" +
-                                "• 多动作场景卡（如改静音+开手电+语音播报）：Android 系统出于安全禁止标签直接改系统开关，仅装了本软件的手机刷卡可自动执行。",
-                            style = ZeroTheme.typography.caption,
-                            color = colors.contentMuted
-                        )
-                    }
-                    Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = colors.contentMuted)
-                }
-            }
-        }
-
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     SectionHeader(
-                        title = "通用免装 App · 高频一碰即开预设",
-                        subtitle = "写入标准 DeepLink + 应用包名，对方手机只要装有支付宝/微信/云闪付/网易云即可直接响应",
+                        title = "常用快捷预设",
+                        subtitle = "免装本工具，装有对应 App 一碰即开",
                         icon = Icons.Outlined.FlashOn
                     )
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         presetsByCategory.keys.forEach { cat ->
                             ZeroSelectableChip(
@@ -1016,21 +1001,14 @@ private fun CleanCategorizedEcosystemSubScreen(
                     }
                     val currentList = presetsByCategory[selectedPresetCat].orEmpty()
                     currentList.chunked(2).forEach { pair ->
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             pair.forEach { preset ->
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(colors.outline.copy(alpha = 0.22f))
-                                        .clickable { viewModel.prepareChinaLifestylePreset(preset) }
-                                        .padding(10.dp)
-                                ) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Text(preset.titleZh, style = ZeroTheme.typography.label, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(preset.descriptionZh, style = ZeroTheme.typography.caption, color = colors.contentMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                }
+                                PresetActionTile(
+                                    title = preset.titleZh,
+                                    subtitle = preset.descriptionZh,
+                                    onClick = { viewModel.prepareChinaLifestylePreset(preset) },
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
                             if (pair.size == 1) {
                                 Spacer(Modifier.weight(1f))
@@ -1042,425 +1020,80 @@ private fun CleanCategorizedEcosystemSubScreen(
         }
 
         item {
-            Text(
-                text = "专项创意标签工坊（点击展开所需工具）",
-                style = ZeroTheme.typography.label,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-            )
-        }
-
-        // 1. 碰一碰社交 & 音乐人个人主页名片（覆盖小红书/微博/B站/快手/QQ音乐/网易云/酷狗&概念版/汽水/波点）
-        item {
-            ExpandableMakerCard(
-                title = "碰一碰名片（社交与音乐人主页直达）",
-                subtitle = "支持小红书、微博、B站、快手、QQ音乐、网易云、酷狗/酷狗概念版歌手主页、汽水音乐、波点音乐",
-                icon = Icons.Outlined.FolderShared,
-                expanded = expandedToolPanel == "SOCIAL_CARD",
-                onToggle = { expandedToolPanel = if (expandedToolPanel == "SOCIAL_CARD") null else "SOCIAL_CARD" }
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    SocialCardPlatform.entries.forEach { pf ->
-                        ZeroSelectableChip(
-                            label = pf.titleZh,
-                            selected = selectedSocialPlatform == pf,
-                            onClick = { selectedSocialPlatform = pf }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "创意标签工坊",
+                            style = ZeroTheme.typography.title,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.content
+                        )
+                        Text(
+                            text = "点选任意工具打开独立制作面板",
+                            style = ZeroTheme.typography.caption,
+                            color = colors.contentMuted
                         )
                     }
-                }
-                TextField(
-                    value = socialInput,
-                    onValueChange = { socialInput = it },
-                    label = selectedSocialPlatform.idLabelZh,
-                    maxLines = 2,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text(
-                    text = "示例格式：${selectedSocialPlatform.placeholderZh}",
-                    style = ZeroTheme.typography.caption,
-                    fontSize = 11.sp,
-                    color = colors.contentMuted
-                )
-                ZeroBoolCheckbox(
-                    checked = socialPreferScheme,
-                    onCheckedChange = { socialPreferScheme = it },
-                    label = "优先转换原生直达 Scheme（碰一碰免浏览器中转直接进 App 主页）"
-                )
-                Button(
-                    onClick = {
-                        viewModel.prepareSocialHomepageBusinessCard(
-                            platform = selectedSocialPlatform,
-                            rawUrlOrIdInput = socialInput,
-                            preferDirectScheme = socialPreferScheme,
-                            includeTargetAppAar = true
-                        )
-                    },
-                    variant = ButtonVariant.Primary,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Outlined.Nfc, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("生成「${selectedSocialPlatform.titleZh}」碰一碰名片")
-                }
-            }
-        }
-
-        // 2. 打开应用程序（支持浏览本机应用图标搜索 + 未安装自动跳补充下载链接）
-        item {
-            ExpandableMakerCard(
-                title = "打开应用程序（支持本机应用图标搜索 + 备用下载链接）",
-                subtitle = "已安装直接拉起 App；未安装时自动跳转到您补充的下载链接（不再失效报错）",
-                icon = Icons.Outlined.Apps,
-                expanded = expandedToolPanel == "LAUNCH_APP_PRO",
-                onToggle = { expandedToolPanel = if (expandedToolPanel == "LAUNCH_APP_PRO") null else "LAUNCH_APP_PRO" }
-            ) {
-                Button(
-                    onClick = { showInstalledAppPicker = true },
-                    variant = ButtonVariant.Primary,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Outlined.Apps, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        if (appDisplayNameInput.isNotBlank()) "已选本机应用：$appDisplayNameInput（点击重选）"
-                        else "查看并搜索本机已安装应用（显示图标）"
+                    ZeroActionChip(
+                        label = "免装规则",
+                        leadingIcon = Icons.AutoMirrored.Outlined.HelpOutline,
+                        onClick = { showScenePrincipleDialog = true }
                     )
                 }
-                TextField(
-                    value = appPkgInput,
-                    onValueChange = { appPkgInput = it },
-                    label = "目标应用包名 PackageName (如 com.tencent.tmgp.sgame)",
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                TextField(
-                    value = appFallbackDownloadUrl,
-                    onValueChange = { appFallbackDownloadUrl = it },
-                    label = "未安装时跳转的下载链接 (选填，如官网APK下载页 / 应用商店HTTPS链接)",
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                TextField(
-                    value = appOptionalScheme,
-                    onValueChange = { appOptionalScheme = it },
-                    label = "指定页面 DeepLink Scheme (选填)",
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text(
-                    text = "原理说明：当填写了补充下载链接时，采用「Record 0 下载链接 + Record 1 应用包名 AAR」标准组合——手机已安装该应用时由 AAR 拦截并直接打开应用；手机未安装该应用时自动打开补充下载页！",
-                    style = ZeroTheme.typography.caption,
-                    fontSize = 11.sp,
-                    color = colors.contentMuted
-                )
-                Button(
-                    onClick = {
-                        val pkg = appPkgInput.trim()
-                        if (pkg.isBlank()) {
-                            Toast.makeText(context, "请先选择本机应用或输入包名", Toast.LENGTH_SHORT).show()
-                        } else {
-                            viewModel.prepareWriteRecords(
-                                listOf(
-                                    NdefRecordModel.AppLaunch(
-                                        packageName = pkg,
-                                        customSchemeUri = appOptionalScheme.trim().ifBlank { null },
-                                        includeAar = true,
-                                        fallbackDownloadUrl = appFallbackDownloadUrl.trim().ifBlank { null },
-                                        appDisplayName = appDisplayNameInput
-                                    )
-                                )
-                            )
-                        }
-                    },
-                    variant = ButtonVariant.Primary,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Outlined.Nfc, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("生成打开应用标签")
-                }
-            }
-        }
 
-        // 3. 碰一下打开小程序 (Scheme 快捷直写)
-        item {
-            ExpandableMakerCard(
-                title = "碰一下打开小程序（支付宝 / 微信 / 通用 Scheme）",
-                subtitle = "输入小程序 AppId + 页面路径或 URL Scheme，一碰直达指定小程序页面",
-                icon = Icons.Outlined.IntegrationInstructions,
-                expanded = expandedToolPanel == "MINI_PROGRAM_QUICK",
-                onToggle = { expandedToolPanel = if (expandedToolPanel == "MINI_PROGRAM_QUICK") null else "MINI_PROGRAM_QUICK" }
-            ) {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    MiniProgramPlatformType.entries.forEach { mp ->
-                        ZeroSelectableChip(
-                            label = mp.labelZh.substringBefore(" "),
-                            selected = quickMiniPlatform == mp,
-                            onClick = { quickMiniPlatform = mp }
-                        )
-                    }
-                }
-                TextField(
-                    value = quickMiniAppIdOrScheme,
-                    onValueChange = { quickMiniAppIdOrScheme = it },
-                    label = when (quickMiniPlatform) {
-                        MiniProgramPlatformType.ALIPAY_MINI_APP -> "支付宝小程序 16 位 AppId 或完整 alipays:// 链接"
-                        MiniProgramPlatformType.WECHAT_MINI_APP -> "微信小程序 Scheme (weixin://dl/business/?t=...) 或短链"
-                        MiniProgramPlatformType.CUSTOM_SCHEME_MINI_APP -> "小程序完整 URL Scheme"
-                    },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (quickMiniPlatform == MiniProgramPlatformType.ALIPAY_MINI_APP && !quickMiniAppIdOrScheme.startsWith("alipay", true)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextField(
-                            value = quickMiniPage,
-                            onValueChange = { quickMiniPage = it },
-                            label = "页面路径 page (选填)",
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextField(
-                            value = quickMiniQuery,
-                            onValueChange = { quickMiniQuery = it },
-                            label = "参数 query (选填)",
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-                Button(
-                    onClick = {
-                        val res = AlipayTouchAndRingEngine.buildMiniProgramTag(
-                            platform = quickMiniPlatform,
-                            appIdOrRawScheme = quickMiniAppIdOrScheme,
-                            pagePath = quickMiniPage,
-                            queryParams = quickMiniQuery
-                        )
-                        viewModel.applyAlipaySceneBuildResult(res)
-                    },
-                    variant = ButtonVariant.Primary,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Outlined.Nfc, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("生成小程序碰一下标签")
-                }
-            }
-        }
-
-        // 4. NFC 留言贴（实时自动识别当前芯片容量 + NTAG213/215/216 精确可写汉字预估）
-        item {
-            ExpandableMakerCard(
-                title = "NFC 留言贴（芯片字节与可写字数智能测算）",
-                subtitle = "自动感知已读卡片容量，实时显示 NTAG213 / NTAG215 / NTAG216 大约可写汉字与剩余字节",
-                icon = Icons.Outlined.EditNote,
-                expanded = expandedToolPanel == "NFC_TEXT_NOTE",
-                onToggle = { expandedToolPanel = if (expandedToolPanel == "NFC_TEXT_NOTE") null else "NFC_TEXT_NOTE" }
-            ) {
-                TextField(
-                    value = nfcNoteText,
-                    onValueChange = { nfcNoteText = it },
-                    label = "输入留言文字、祝福语、物品标签或备忘内容 (UTF-8)",
-                    maxLines = 6,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                NfcTextMessageCapacityBar(
-                    text = nfcNoteText,
-                    latestReport = uiState.latestReport
-                )
-                Button(
-                    onClick = {
-                        if (nfcNoteText.isBlank()) {
-                            Toast.makeText(context, "请输入留言文本内容", Toast.LENGTH_SHORT).show()
-                        } else {
-                            viewModel.prepareWriteRecords(listOf(NdefRecordModel.PlainText(nfcNoteText)))
-                        }
-                    },
-                    variant = ButtonVariant.Primary,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Outlined.Nfc, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("生成 NFC 留言并准备贴卡写入")
-                }
-            }
-        }
-
-        item {
-            ExpandableMakerCard(
-                title = "音乐黑胶唱片墙 & 36+ App 分享链接转直达",
-                subtitle = "粘贴网易云/QQ音乐/汽水音乐/B站/小红书分享链接，自动转换为一碰即播标签",
-                icon = Icons.Outlined.Album,
-                expanded = expandedToolPanel == "MUSIC_SCHEME",
-                onToggle = { expandedToolPanel = if (expandedToolPanel == "MUSIC_SCHEME") null else "MUSIC_SCHEME" }
-            ) {
-                TextField(
-                    value = shareInput,
-                    onValueChange = { shareInput = it },
-                    label = "粘贴歌曲/歌单/B站视频/小红书分享口令或短链",
-                    maxLines = 3,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    VinylWriteStyle.entries.forEach { st ->
-                        ZeroSelectableChip(
-                            label = st.name,
-                            selected = vinylStyle == st,
-                            onClick = { vinylStyle = st }
-                        )
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(
-                        text = "制作音乐唱片",
-                        variant = ButtonVariant.Primary,
-                        onClick = { viewModel.parseAndPrepareMusicVinyl(shareInput, vinylStyle) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(
-                        text = "App 口令直达",
-                        onClick = { viewModel.parseAndPrepareAppScheme(shareInput, includeAar = true) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(
-                        text = "展开短链",
-                        onClick = { viewModel.expandShortUrlAndPrepareScheme(shareInput, includeAar = true) }
-                    )
-                }
-                uiState.latestParsedScheme?.let { parsed ->
-                    CopyableParamRow(
-                        label = "已匹配规则：${parsed.matchedRule.platformName}",
-                        value = "${parsed.generatedSchemeUri} (${parsed.matchedRule.packageName})"
-                    )
-                }
-            }
-        }
-
-        item {
-            ExpandableMakerCard(
-                title = "NFC 临时停车一碰拨号挪车牌",
-                subtitle = "路人手机碰一碰直接唤起拨号界面，同时生成高清扫码二维码双保险",
-                icon = Icons.Outlined.DirectionsCar,
-                expanded = expandedToolPanel == "PARKING",
-                onToggle = { expandedToolPanel = if (expandedToolPanel == "PARKING") null else "PARKING" }
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextField(plateNumber, { plateNumber = it }, label = "车牌号", singleLine = true, modifier = Modifier.weight(1f))
-                    TextField(ownerPhone, { ownerPhone = it }, label = "车主/虚拟隐私号", singleLine = true, modifier = Modifier.weight(1f))
-                }
-                TextButton(
-                    text = "生成挪车贴载荷与二维码",
-                    variant = ButtonVariant.Primary,
-                    onClick = {
-                        viewModel.prepareParkingMoveCard(
-                            ParkingMoveCardConfig(plateNumber = plateNumber, ownerPhoneOrVirtual = ownerPhone)
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-
-        item {
-            ExpandableMakerCard(
-                title = "小米妙享碰一碰 / 华为鸿蒙 OneHop 投屏贴",
-                subtitle = "适用于小米电视/音箱/SU7 与华为笔记本多屏协同",
-                icon = Icons.Outlined.DevicesOther,
-                expanded = expandedToolPanel == "XIAOMI_HUAWEI",
-                onToggle = { expandedToolPanel = if (expandedToolPanel == "XIAOMI_HUAWEI") null else "XIAOMI_HUAWEI" }
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ZeroSelectableChip(label = "小米妙享 MiConnect", selected = !isHuaweiMode, onClick = { isHuaweiMode = false })
-                    ZeroSelectableChip(label = "华为鸿蒙 OneHop", selected = isHuaweiMode, onClick = { isHuaweiMode = true })
-                }
-                if (!isHuaweiMode) {
+                CreativeWorkshopTools.chunked(2).forEach { rowTools ->
                     Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        XiaomiDeviceType.entries.forEach { dt ->
-                            ZeroSelectableChip(
-                                label = dt.labelZh,
-                                selected = xmDeviceType == dt,
-                                onClick = { xmDeviceType = dt }
+                        rowTools.forEach { spec ->
+                            WorkshopGridTileCard(
+                                spec = spec,
+                                onClick = { activeWorkshopToolId = spec.id },
+                                modifier = Modifier.weight(1f)
                             )
+                        }
+                        if (rowTools.size == 1) {
+                            Spacer(Modifier.weight(1f))
                         }
                     }
-                    TextField(xmDeviceName, { xmDeviceName = it }, label = "设备名称", singleLine = true, modifier = Modifier.fillMaxWidth())
                 }
-                TextField(xmBtMac, { xmBtMac = it }, label = "设备蓝牙 MAC 地址 (AA:BB:CC:11:22:33)", singleLine = true, modifier = Modifier.fillMaxWidth())
-                TextButton(
-                    text = if (isHuaweiMode) "生成华为一碰连记录" else "生成小米碰一碰记录",
-                    variant = ButtonVariant.Primary,
-                    onClick = {
-                        if (isHuaweiMode) {
-                            viewModel.prepareHuaweiOneHopWrite(xmBtMac)
-                        } else {
-                            viewModel.prepareXiaomiTapWrite(
-                                XiaomiTapConfig(deviceName = xmDeviceName, deviceType = xmDeviceType, bluetoothMac = xmBtMac)
-                            )
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-
-        item {
-            ExpandableMakerCard(
-                title = "AES-256 离线私密胶囊",
-                subtitle = "加密应急备忘文字写入贴纸，仅凭您设定的口令在本工具内解密",
-                icon = Icons.Outlined.EnhancedEncryption,
-                expanded = expandedToolPanel == "CAPSULE",
-                onToggle = { expandedToolPanel = if (expandedToolPanel == "CAPSULE") null else "CAPSULE" }
-            ) {
-                TextField(capsuleHint, { capsuleHint = it }, label = "公开提示语（不含机密）", singleLine = true, modifier = Modifier.fillMaxWidth())
-                TextField(capsulePlain, { capsulePlain = it }, label = "加密私密正文", maxLines = 3, modifier = Modifier.fillMaxWidth())
-                TextField(capsulePwd, { capsulePwd = it }, label = "解密口令（任意长度字符/数字均可）", singleLine = true, modifier = Modifier.fillMaxWidth())
-                TextButton(
-                    text = if (uiState.busy) "正在加密封装..." else "加密封装并准备写卡",
-                    variant = ButtonVariant.Primary,
-                    enabled = !uiState.busy,
-                    onClick = {
-                        viewModel.prepareEncryptedSecretCapsuleWrite(
-                            secretPlainText = capsulePlain,
-                            password = capsulePwd,
-                            publicHintZh = capsuleHint
-                        ) { toastMsg ->
-                            Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
             }
         }
 
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
+                insideMargin = PaddingValues(horizontal = 18.dp, vertical = 15.dp),
                 onClick = { onOpenSubTool(SubToolRoute.AUTOMATION_WORKFLOW) }
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(Icons.Outlined.Bolt, contentDescription = null, tint = colors.accent)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("本机专属自动化工作流（如夜间回家静音+Webhook）", style = ZeroTheme.typography.label, fontWeight = FontWeight.Bold)
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colors.outline.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Outlined.Bolt, contentDescription = null, tint = colors.accent, modifier = Modifier.size(20.dp))
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("自动化场景工作流", style = ZeroTheme.typography.label, fontWeight = FontWeight.Bold)
                         Text(
-                            text = "注：写入 nfctoolbox://task 协议，需手机装有本软件，现已支持桌面解锁状态下直接贴卡自动执行",
+                            text = "刷卡联动静音、手电筒、播报与 Webhook（需装本工具）",
                             style = ZeroTheme.typography.caption,
-                            color = colors.contentMuted
+                            color = colors.contentMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = colors.contentMuted)
@@ -1469,27 +1102,393 @@ private fun CleanCategorizedEcosystemSubScreen(
         }
     }
 
+    val activeWorkshopSpec = CreativeWorkshopTools.firstOrNull { it.id == activeWorkshopToolId }
+    if (activeWorkshopSpec != null) {
+        ManagedBottomSheet(
+            onDismiss = { activeWorkshopToolId = null },
+            title = activeWorkshopSpec.title
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    text = activeWorkshopSpec.subtitle,
+                    style = ZeroTheme.typography.caption,
+                    color = colors.contentMuted
+                )
+
+                when (activeWorkshopSpec.id) {
+                    "SOCIAL_CARD" -> {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SocialCardPlatform.entries.forEach { pf ->
+                                ZeroSelectableChip(
+                                    label = pf.titleZh.removeSuffix("主页"),
+                                    selected = selectedSocialPlatform == pf,
+                                    onClick = { selectedSocialPlatform = pf }
+                                )
+                            }
+                        }
+                        TextField(
+                            value = socialInput,
+                            onValueChange = { socialInput = it },
+                            label = selectedSocialPlatform.idLabelZh,
+                            maxLines = 2,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        ZeroBoolCheckbox(
+                            checked = socialPreferScheme,
+                            onCheckedChange = { socialPreferScheme = it },
+                            label = "优先转换 App 原生直达链接"
+                        )
+                        Button(
+                            onClick = {
+                                viewModel.prepareSocialHomepageBusinessCard(
+                                    platform = selectedSocialPlatform,
+                                    rawUrlOrIdInput = socialInput,
+                                    preferDirectScheme = socialPreferScheme,
+                                    includeTargetAppAar = true
+                                )
+                                close { activeWorkshopToolId = null }
+                            },
+                            variant = ButtonVariant.Primary,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Outlined.Nfc, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("生成名片并准备贴卡")
+                        }
+                    }
+
+                    "LAUNCH_APP_PRO" -> {
+                        Button(
+                            onClick = { showInstalledAppPicker = true },
+                            variant = ButtonVariant.Secondary,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Outlined.Apps, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (appDisplayNameInput.isNotBlank()) "已选：$appDisplayNameInput（点击重选）"
+                                else "选择本机已安装应用"
+                            )
+                        }
+                        TextField(
+                            value = appPkgInput,
+                            onValueChange = { appPkgInput = it },
+                            label = "应用包名（如 com.tencent.mm）",
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        TextField(
+                            value = appFallbackDownloadUrl,
+                            onValueChange = { appFallbackDownloadUrl = it },
+                            label = "未安装时备用下载链接（选填）",
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        TextField(
+                            value = appOptionalScheme,
+                            onValueChange = { appOptionalScheme = it },
+                            label = "指定页面 Scheme（选填）",
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(
+                            onClick = {
+                                val pkg = appPkgInput.trim()
+                                if (pkg.isBlank()) {
+                                    Toast.makeText(context, "请先选择应用或输入包名", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    viewModel.prepareWriteRecords(
+                                        listOf(
+                                            NdefRecordModel.AppLaunch(
+                                                packageName = pkg,
+                                                customSchemeUri = appOptionalScheme.trim().ifBlank { null },
+                                                includeAar = true,
+                                                fallbackDownloadUrl = appFallbackDownloadUrl.trim().ifBlank { null },
+                                                appDisplayName = appDisplayNameInput
+                                            )
+                                        )
+                                    )
+                                    close { activeWorkshopToolId = null }
+                                }
+                            },
+                            variant = ButtonVariant.Primary,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Outlined.Nfc, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("生成应用直达贴")
+                        }
+                    }
+
+                    "MINI_PROGRAM_QUICK" -> {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            MiniProgramPlatformType.entries.forEach { mp ->
+                                ZeroSelectableChip(
+                                    label = mp.labelZh.substringBefore(" "),
+                                    selected = quickMiniPlatform == mp,
+                                    onClick = { quickMiniPlatform = mp }
+                                )
+                            }
+                        }
+                        TextField(
+                            value = quickMiniAppIdOrScheme,
+                            onValueChange = { quickMiniAppIdOrScheme = it },
+                            label = when (quickMiniPlatform) {
+                                MiniProgramPlatformType.ALIPAY_MINI_APP -> "支付宝小程序 16 位 AppId 或链接"
+                                MiniProgramPlatformType.WECHAT_MINI_APP -> "微信小程序 Scheme 或短链"
+                                MiniProgramPlatformType.CUSTOM_SCHEME_MINI_APP -> "完整小程序 URL Scheme"
+                            },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (quickMiniPlatform == MiniProgramPlatformType.ALIPAY_MINI_APP && !quickMiniAppIdOrScheme.startsWith("alipay", true)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                TextField(
+                                    value = quickMiniPage,
+                                    onValueChange = { quickMiniPage = it },
+                                    label = "页面路径（选填）",
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextField(
+                                    value = quickMiniQuery,
+                                    onValueChange = { quickMiniQuery = it },
+                                    label = "启动参数（选填）",
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                val res = AlipayTouchAndRingEngine.buildMiniProgramTag(
+                                    platform = quickMiniPlatform,
+                                    appIdOrRawScheme = quickMiniAppIdOrScheme,
+                                    pagePath = quickMiniPage,
+                                    queryParams = quickMiniQuery
+                                )
+                                viewModel.applyAlipaySceneBuildResult(res)
+                                close { activeWorkshopToolId = null }
+                            },
+                            variant = ButtonVariant.Primary,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Outlined.Nfc, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("生成小程序标签")
+                        }
+                    }
+
+                    "NFC_TEXT_NOTE" -> {
+                        TextField(
+                            value = nfcNoteText,
+                            onValueChange = { nfcNoteText = it },
+                            label = "输入留言、祝福语或备忘内容",
+                            maxLines = 6,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        NfcTextMessageCapacityBar(
+                            text = nfcNoteText,
+                            latestReport = uiState.latestReport
+                        )
+                        Button(
+                            onClick = {
+                                if (nfcNoteText.isBlank()) {
+                                    Toast.makeText(context, "请输入留言内容", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    viewModel.prepareWriteRecords(listOf(NdefRecordModel.PlainText(nfcNoteText)))
+                                    close { activeWorkshopToolId = null }
+                                }
+                            },
+                            variant = ButtonVariant.Primary,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Outlined.Nfc, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("生成留言贴")
+                        }
+                    }
+
+                    "MUSIC_SCHEME" -> {
+                        TextField(
+                            value = shareInput,
+                            onValueChange = { shareInput = it },
+                            label = "粘贴歌曲、歌单或视频分享链接/口令",
+                            maxLines = 3,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            VinylWriteStyle.entries.forEach { st ->
+                                val styleLabel = when (st) {
+                                    VinylWriteStyle.SCHEME_PLUS_AAR -> "直达+包名"
+                                    VinylWriteStyle.SCHEME_ONLY -> "纯直达链接"
+                                    VinylWriteStyle.WEB_FALLBACK_URL -> "通用网页链"
+                                }
+                                ZeroSelectableChip(
+                                    label = styleLabel,
+                                    selected = vinylStyle == st,
+                                    onClick = { vinylStyle = st }
+                                )
+                            }
+                        }
+                        uiState.latestParsedScheme?.let { parsed ->
+                            CopyableParamRow(
+                                label = "已匹配：${parsed.matchedRule.platformName}",
+                                value = parsed.generatedSchemeUri
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            TextButton(
+                                text = "展开短链",
+                                onClick = { viewModel.expandShortUrlAndPrepareScheme(shareInput, includeAar = true) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                text = "口令转直达",
+                                onClick = {
+                                    viewModel.parseAndPrepareAppScheme(shareInput, includeAar = true)
+                                    close { activeWorkshopToolId = null }
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                viewModel.parseAndPrepareMusicVinyl(shareInput, vinylStyle)
+                                close { activeWorkshopToolId = null }
+                            },
+                            variant = ButtonVariant.Primary,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Outlined.Album, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("制作音乐唱片贴")
+                        }
+                    }
+
+                    "PARKING" -> {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            TextField(plateNumber, { plateNumber = it }, label = "车牌号", singleLine = true, modifier = Modifier.weight(1f))
+                            TextField(ownerPhone, { ownerPhone = it }, label = "联系电话 / 隐私号", singleLine = true, modifier = Modifier.weight(1f))
+                        }
+                        Button(
+                            onClick = {
+                                viewModel.prepareParkingMoveCard(
+                                    ParkingMoveCardConfig(plateNumber = plateNumber, ownerPhoneOrVirtual = ownerPhone)
+                                )
+                                close { activeWorkshopToolId = null }
+                            },
+                            variant = ButtonVariant.Primary,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Outlined.DirectionsCar, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("生成挪车贴与二维码")
+                        }
+                    }
+
+                    "XIAOMI_HUAWEI" -> {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ZeroSelectableChip(label = "小米妙享", selected = !isHuaweiMode, onClick = { isHuaweiMode = false })
+                            ZeroSelectableChip(label = "鸿蒙一碰连", selected = isHuaweiMode, onClick = { isHuaweiMode = true })
+                        }
+                        if (!isHuaweiMode) {
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                XiaomiDeviceType.entries.forEach { dt ->
+                                    ZeroSelectableChip(
+                                        label = dt.labelZh,
+                                        selected = xmDeviceType == dt,
+                                        onClick = { xmDeviceType = dt }
+                                    )
+                                }
+                            }
+                            TextField(xmDeviceName, { xmDeviceName = it }, label = "设备名称", singleLine = true, modifier = Modifier.fillMaxWidth())
+                        }
+                        TextField(xmBtMac, { xmBtMac = it }, label = "蓝牙 MAC 地址 (AA:BB:CC:11:22:33)", singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Button(
+                            onClick = {
+                                if (isHuaweiMode) {
+                                    viewModel.prepareHuaweiOneHopWrite(xmBtMac)
+                                } else {
+                                    viewModel.prepareXiaomiTapWrite(
+                                        XiaomiTapConfig(deviceName = xmDeviceName, deviceType = xmDeviceType, bluetoothMac = xmBtMac)
+                                    )
+                                }
+                                close { activeWorkshopToolId = null }
+                            },
+                            variant = ButtonVariant.Primary,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Outlined.DevicesOther, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isHuaweiMode) "生成鸿蒙一碰连贴" else "生成小米妙享贴")
+                        }
+                    }
+
+                    "CAPSULE" -> {
+                        TextField(capsuleHint, { capsuleHint = it }, label = "公开提示语（不含机密）", singleLine = true, modifier = Modifier.fillMaxWidth())
+                        TextField(capsulePlain, { capsulePlain = it }, label = "私密正文", maxLines = 3, modifier = Modifier.fillMaxWidth())
+                        TextField(capsulePwd, { capsulePwd = it }, label = "解密口令", singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Button(
+                            onClick = {
+                                viewModel.prepareEncryptedSecretCapsuleWrite(
+                                    secretPlainText = capsulePlain,
+                                    password = capsulePwd,
+                                    publicHintZh = capsuleHint
+                                ) { toastMsg ->
+                                    Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
+                                }
+                                close { activeWorkshopToolId = null }
+                            },
+                            enabled = !uiState.busy,
+                            variant = ButtonVariant.Primary,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Outlined.EnhancedEncryption, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (uiState.busy) "加密封装中..." else "加密并准备写卡")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if (showScenePrincipleDialog) {
         ManagedDialog(
             onDismiss = { showScenePrincipleDialog = false },
-            title = "为什么有的「回家」场景卡之前刷了没反应？"
+            title = "免装触发与本机自动化说明"
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "1. Android 原生安全沙箱机制：\nNFC 贴纸本身只是被动存储几十字节数据的芯片，不能直接越权修改手机系统音量、静音或手电筒，系统只会根据卡内 NDEF 协议派发 Intent。",
-                    style = ZeroTheme.typography.caption
-                )
-                Text(
-                    "2. 旧版「回家晚间联动」的调度缺口（已彻底修复）：\n多步骤场景写入的是自定义协议 nfctoolbox://task/{id}。现已补全桌面 NDEF_DISCOVERED 直刷唤醒与前台即刷即执行！",
-                    style = ZeroTheme.typography.caption
-                )
-                Text(
-                    "3. 制作建议：\n• 想让家人/访客免装 App 一碰就有效：请使用「Wi-Fi 一碰连」、「一键当前定位/地图导航贴」或「支付宝/微信一碰预设」。\n• 想给自己手机刷卡联动调音量/播报/智能家居 Webhook：请进入底部「本机专属自动化工作流」保存并写入。",
+                    "• 标准协议标签（Wi-Fi、支付宝、定位导航、拨号、应用直达）：任何开启 NFC 的手机解锁一碰即可直接响应，无需安装本工具。",
                     style = ZeroTheme.typography.caption,
-                    fontWeight = FontWeight.Medium
+                    color = colors.content
+                )
+                Text(
+                    "• 多步自动化工作流（调静音、开手电、语音播报、Webhook）：受 Android 安全沙箱限制，需在安装了本工具的手机上刷卡自动执行。",
+                    style = ZeroTheme.typography.caption,
+                    color = colors.contentMuted
                 )
                 TextButton(
-                    text = "明白了",
+                    text = "知道了",
                     variant = ButtonVariant.Primary,
                     onClick = { close { showScenePrincipleDialog = false } },
                     modifier = Modifier.fillMaxWidth()
@@ -1505,36 +1504,77 @@ private fun HeroWorkbenchCard(
     title: String,
     subtitle: String,
     badge: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    accentPrimary: Boolean,
+    icon: ImageVector,
     onClick: () -> Unit
 ) {
     val colors = ZeroTheme.colors
     Card(
         modifier = modifier,
+        insideMargin = PaddingValues(18.dp),
         onClick = onClick
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (accentPrimary) colors.accentContainer else colors.outline.copy(alpha = 0.22f))
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.accent.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
-                        tint = if (accentPrimary) colors.onAccentContainer else colors.accent,
-                        modifier = Modifier.padding(8.dp).size(20.dp)
+                        tint = colors.accent,
+                        modifier = Modifier.size(22.dp)
                     )
                 }
                 Spacer(Modifier.weight(1f))
-                StatusPillBadge(text = badge, active = true)
+                StatusPillBadge(text = badge, active = false)
             }
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = title,
+                    style = ZeroTheme.typography.title,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = ZeroTheme.typography.caption,
+                    color = colors.contentMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PresetActionTile(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = ZeroTheme.colors
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(colors.outline.copy(alpha = 0.11f))
+            .border(1.dp, colors.outline.copy(alpha = 0.20f), shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(
                 text = title,
-                style = ZeroTheme.typography.title,
-                fontWeight = FontWeight.Bold,
+                style = ZeroTheme.typography.label,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.content,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1542,7 +1582,7 @@ private fun HeroWorkbenchCard(
                 text = subtitle,
                 style = ZeroTheme.typography.caption,
                 color = colors.contentMuted,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -1550,38 +1590,61 @@ private fun HeroWorkbenchCard(
 }
 
 @Composable
-private fun ExpandableMakerCard(
-    title: String,
-    subtitle: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    expanded: Boolean,
-    onToggle: () -> Unit,
-    content: @Composable ColumnScope.() -> Unit
+private fun WorkshopGridTileCard(
+    spec: CreativeWorkshopToolSpec,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val colors = ZeroTheme.colors
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Card(
+        modifier = modifier,
+        cornerRadius = 18.dp,
+        insideMargin = PaddingValues(16.dp),
+        onClick = onClick
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onToggle() },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(icon, contentDescription = null, tint = colors.accent, modifier = Modifier.size(22.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(title, style = ZeroTheme.typography.label, fontWeight = FontWeight.Bold)
-                    Text(subtitle, style = ZeroTheme.typography.caption, color = colors.contentMuted)
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.outline.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = spec.icon,
+                        contentDescription = null,
+                        tint = colors.accent,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
+                Spacer(Modifier.weight(1f))
                 Icon(
-                    imageVector = if (expanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+                    imageVector = Icons.Outlined.ChevronRight,
                     contentDescription = null,
-                    tint = colors.contentMuted
+                    tint = colors.contentMuted.copy(alpha = 0.65f),
+                    modifier = Modifier.size(18.dp)
                 )
             }
-            if (expanded) {
-                HorizontalDivider()
-                content()
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = spec.title,
+                    style = ZeroTheme.typography.label,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.content,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = spec.subtitle,
+                    style = ZeroTheme.typography.caption,
+                    color = colors.contentMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
@@ -1596,8 +1659,8 @@ private fun StandardNdefComposerSubScreen(
     val colors = ZeroTheme.colors
     var recordTypeIdx by remember { mutableIntStateOf(0) }
     val recordTypeNames = listOf(
-        "纯文本", "网址 URL", "Wi-Fi 一碰连", "电子名片 vCard",
-        "打开应用 AAR", "拨号电话", "发送短信", "地理位置/导航", "蓝牙快速配对"
+        "纯文本", "网址", "Wi-Fi", "电子名片",
+        "打开应用", "拨号", "发短信", "定位导航", "蓝牙配对"
     )
 
     var f1 by remember { mutableStateOf("") }
@@ -1670,20 +1733,23 @@ private fun StandardNdefComposerSubScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                insideMargin = PaddingValues(18.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SectionHeader(
-                        title = "B1 ~ B19 标准 NDEF 多记录自由编排器",
-                        subtitle = "支持单张卡片叠加多条记录，贴卡前实时精算各型号芯片剩余字节",
+                        title = "多记录自由编排",
+                        subtitle = "单卡叠加多条记录，实时计算芯片剩余容量",
                         icon = Icons.Outlined.PostAdd
                     )
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         recordTypeNames.forEachIndexed { idx, name ->
                             ZeroSelectableChip(
@@ -1928,14 +1994,17 @@ private fun TagMaintenanceAndBatchSubScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                insideMargin = PaddingValues(18.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SectionHeader(
-                        title = "流水线批量连续写卡器（按 UID 自动防重刷）",
+                        title = "批量连续写卡",
                         subtitle = batchState.lastMessageZh,
                         icon = Icons.Outlined.DynamicFeed
                     )
@@ -1949,18 +2018,20 @@ private fun TagMaintenanceAndBatchSubScreen(
                         )
                         if (!batchState.active) {
                             TextButton(
-                                text = "启动批量流水线",
+                                text = "启动批量写卡",
                                 variant = ButtonVariant.Primary,
                                 onClick = {
                                     val cnt = batchTargetCount.toIntOrNull() ?: 0
                                     viewModel.startBatchWrite(uiState.pendingWriteRecords, cnt, skipDuplicateUid = true)
                                 },
-                                enabled = uiState.pendingWriteRecords.isNotEmpty()
+                                enabled = uiState.pendingWriteRecords.isNotEmpty(),
+                                modifier = Modifier.weight(1f)
                             )
                         } else {
                             TextButton(
-                                text = "停止批量 (${batchState.successCount}成 / ${batchState.failureCount}败)",
-                                onClick = { viewModel.stopBatchWrite() }
+                                text = "停止 (${batchState.successCount}成/${batchState.failureCount}败)",
+                                onClick = { viewModel.stopBatchWrite() },
+                                modifier = Modifier.weight(1f)
                             )
                         }
                     }
@@ -1969,39 +2040,43 @@ private fun TagMaintenanceAndBatchSubScreen(
         }
 
         item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                insideMargin = PaddingValues(18.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SectionHeader(
-                        title = "芯片级维护与防伪操作 (NTAG213/215/216 & 通用格式化)",
+                        title = "芯片维护与保护",
+                        subtitle = "NTAG21x 与通用 NDEF 标签操作",
                         icon = Icons.Outlined.Build
                     )
                     SwitchPreference(
-                        title = "每次写卡后强制执行字节级回读一致性校验",
+                        title = "写卡后自动回读校验",
                         checked = uiState.verifyAfterWrite,
                         onCheckedChange = { viewModel.setVerifyAfterWrite(it) },
                         insideMargin = PaddingValues(vertical = 4.dp)
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(
-                            text = "NDEF 初始化",
+                            text = "初始化",
                             onClick = { viewModel.switchMode(ActiveTagMode.FORMAT_BLANK_NDEF) },
                             modifier = Modifier.weight(1f)
                         )
                         TextButton(
-                            text = "清空标签数据",
+                            text = "清空数据",
                             onClick = { viewModel.switchMode(ActiveTagMode.ERASE_TAG_DATA) },
                             modifier = Modifier.weight(1f)
                         )
                         TextButton(
-                            text = "永久锁只读",
+                            text = "锁只读",
                             onClick = { viewModel.switchMode(ActiveTagMode.LOCK_READ_ONLY) },
                             modifier = Modifier.weight(1f)
                         )
                     }
 
                     HorizontalDivider()
-                    Text("NTAG21x 硬件 UID+计数器动态防伪镜像 (ASCII Mirror)", style = ZeroTheme.typography.label, fontWeight = FontWeight.Bold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("NTAG 动态防伪镜像", style = ZeroTheme.typography.label, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         TextField(
                             value = mirrorUrl,
                             onValueChange = { mirrorUrl = it },
@@ -2010,33 +2085,32 @@ private fun TagMaintenanceAndBatchSubScreen(
                             modifier = Modifier.weight(1f)
                         )
                         TextButton(
-                            text = "贴卡烧录",
-                            variant = ButtonVariant.Primary,
+                            text = "烧录镜像",
                             onClick = { viewModel.prepareAsciiMirrorUrlWrite(mirrorUrl) }
                         )
                     }
 
                     HorizontalDivider()
-                    Text("NTAG21x 4 字节密码保护 (PWD / PACK，0 内置默认密码)", style = ZeroTheme.typography.label, fontWeight = FontWeight.Bold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("NTAG 4 字节密码保护", style = ZeroTheme.typography.label, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         TextField(
                             value = ntagPwd4Hex,
                             onValueChange = { ntagPwd4Hex = it },
-                            label = "4字节密码 (8位Hex)",
+                            label = "密码 (8位Hex)",
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
                         TextField(
                             value = ntagPack2Hex,
                             onValueChange = { ntagPack2Hex = it },
-                            label = "PACK(4位Hex)",
+                            label = "PACK(4位)",
                             singleLine = true,
                             modifier = Modifier.width(120.dp)
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         TextButton(
-                            text = "设置写保护密码",
+                            text = "设置密码",
                             variant = ButtonVariant.Primary,
                             onClick = {
                                 viewModel.configurePendingNtagPassword(
@@ -2047,7 +2121,7 @@ private fun TagMaintenanceAndBatchSubScreen(
                             modifier = Modifier.weight(1f)
                         )
                         TextButton(
-                            text = "验证并解除密码",
+                            text = "解除密码",
                             onClick = {
                                 viewModel.configurePendingNtagPassword(
                                     PendingNtagPasswordRequest(password4Hex = ntagPwd4Hex, pack2Hex = ntagPack2Hex),
@@ -2062,24 +2136,24 @@ private fun TagMaintenanceAndBatchSubScreen(
         }
 
         item {
-            SectionHeader(title = "已保存写卡模板库 (${templates.size})", icon = Icons.Outlined.Bookmarks)
+            SectionHeader(title = "保存的模板 (${templates.size})", icon = Icons.Outlined.Bookmarks)
         }
         items(templates, key = { it.id }) { tpl ->
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(12.dp)
+                insideMargin = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(tpl.name, style = ZeroTheme.typography.label, fontWeight = FontWeight.Bold)
-                        Text(tpl.categoryZh, style = ZeroTheme.typography.caption, color = colors.accent)
+                        Text(tpl.name, style = ZeroTheme.typography.label, fontWeight = FontWeight.SemiBold)
+                        Text(tpl.categoryZh, style = ZeroTheme.typography.caption, color = colors.contentMuted)
                     }
                     TextButton(
-                        text = "装载待写",
-                        variant = ButtonVariant.Primary,
+                        text = "装载",
                         minHeight = 32.dp,
                         onClick = { viewModel.applyTemplateToWriteQueue(tpl) }
                     )

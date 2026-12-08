@@ -1,9 +1,8 @@
 # NFC 万能工具箱 (NFCToolbox) — 研发进度追踪 (`PROGRESS.md`)
 
 - **更新时间**：`2026-12-08`
-- **当前阶段**：**阶段八（全量 Jetpack Compose + Material 3 正式 UI 与真机/外设全链路交互）100% 完工**
-- **代码规模**：`61` 个 Kotlin 源文件（`app/src/main` 60 个业务与 Compose UI 源文件 + `app/src/test` 1 个全链路测试套件），合计 **`26,054` 行代码**
-- **编译与单测状态**：`Kotlin 2.0.21` + Compose Compiler **0 错误 / 0 警告**，`JUnit 4` **37 组全链路单元测试 `100% PASS (OK 37 tests)`**，`assembleDebug` **完整可安装 APK 打包通过**，全库通过 **零内置密钥/默认密码** 严格审计
+- **当前版本**：**`v1.3.2` (`versionCode = 7`) — NEW-UI (`com.zeroui.kit`) 视觉层次重构与全链路真机/外设正式版**
+- **编译与单测状态**：`Kotlin` + Compose Compiler 编译通过，`JUnit 4` **57 组全链路单元测试 `100% PASS`**，`assembleRelease` **v2 签名正式版 APK 打包通过**，全库通过 **零内置密钥/默认密码** 严格审计
 
 ---
 

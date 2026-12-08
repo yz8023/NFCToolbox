@@ -80,27 +80,27 @@ enum class SubToolRoute(
     val subtitleZh: String,
     val icon: ImageVector
 ) {
-    APP_SETTINGS("应用与主题设置", "NEW-UI 外观引擎 · 壁纸与液态玻璃 · 射频与专家设置", Icons.Outlined.Tune),
-    ZERO_THEME("主题与界面外观", "Miuix / Material 3 / 液态玻璃 · 莫奈取色 · 外观快照", Icons.Outlined.AutoFixHigh),
-    ZERO_GLASS_INTENSITY("液态玻璃浓度与折射精调", "全局表面与底栏胶囊双通道折射/模糊/色散实时预览", Icons.Outlined.Exposure),
-    ZERO_HOME_BACKGROUND("全局壁纸与毛玻璃背景", "本地相册 / 系统壁纸 / 在线壁纸轮播与照片墙", Icons.Outlined.Image),
-    ZERO_NAV_TABS("底栏导航页签排序与显隐", "拖拽调整底栏页签顺序或精简不常用页签", Icons.Outlined.ViewModule),
-    ZERO_LOGS("运行诊断与崩溃日志台", "操作轨迹复现录制 · 崩溃捕获与 SAF 导出", Icons.Outlined.Code),
-    ZERO_ABOUT("关于应用与版本检查", "版本信息 · 开源致谢与引用项目", Icons.Outlined.Info),
-    ZERO_LICENSES("开源许可证清单", "本项目直接依赖的开源组件与协议声明", Icons.Outlined.Description),
-    ZERO_CONTRIBUTORS("贡献者蜂窝墙", "NEW-UI 设计体系与社区贡献致谢", Icons.Outlined.Verified),
-    ZERO_REFERENCES("致谢与参考开源项目", "ZeroUI · Miuix · Backdrop · Shapes", Icons.Outlined.Bookmarks),
+    APP_SETTINGS("应用设置", "主题外观 · 壁纸毛玻璃 · 射频参数", Icons.Outlined.Tune),
+    ZERO_THEME("主题外观", "界面风格 · 莫奈取色 · 外观快照", Icons.Outlined.AutoFixHigh),
+    ZERO_GLASS_INTENSITY("毛玻璃微调", "卡片浓度 · 折射模糊实时预览", Icons.Outlined.Exposure),
+    ZERO_HOME_BACKGROUND("背景壁纸", "本地相册 · 系统壁纸 · 遮罩浓度", Icons.Outlined.Image),
+    ZERO_NAV_TABS("底栏管理", "页签排序与按需显隐", Icons.Outlined.ViewModule),
+    ZERO_LOGS("运行日志", "操作轨迹与异常日志导出", Icons.Outlined.Code),
+    ZERO_ABOUT("关于应用", "版本信息与开源致谢", Icons.Outlined.Info),
+    ZERO_LICENSES("开源许可", "第三方组件与协议声明", Icons.Outlined.Description),
+    ZERO_CONTRIBUTORS("贡献者墙", "设计与社区贡献致谢", Icons.Outlined.Verified),
+    ZERO_REFERENCES("致谢项目", "ZeroUI · Miuix · Backdrop", Icons.Outlined.Bookmarks),
 
-    ALIPAY_BLUE_RING("支付宝「碰一碰 / 小蓝环」制作台", "默认竖屏扫码可切横屏 · 相册识别 · 贴蓝环提取模板 · 两步锁序直写", Icons.Outlined.Payments),
-    WIFI_QUICK_CONNECT("Wi-Fi 一碰连工作台", "周围热点扫描 · Root本机保存密码提取 · 标准WPS免装App即连", Icons.Outlined.Wifi),
-    GEN4_ULTIMATE_GUI("Gen4 GUI — 四代终极魔术卡", "0xCF GTU 协议全参数配置 · Shadow 影子模式 · 防失联保护", Icons.Outlined.AutoFixHigh),
-    HEX_CRC_CALCULATOR("MTools HEX & CRC 全维计算器", "CRC8/16/32 · MAD · 值块 · 控制位 · 大小端与编码转换", Icons.Outlined.Calculate),
-    CLI_TERMINAL("交互式终端 CLI & 连续会话 APDU", "hf 14a raw / apdu / gen4 / cu cmd / pixl & 变量片段库", Icons.Outlined.Terminal),
-    CONTINUOUS_SCANNER("连续标签盘点扫描器", "门禁发卡室批量去重盘点 · 8H10D/韦根自动换算 · CSV导出", Icons.Outlined.QrCodeScanner),
-    AUTOMATION_WORKFLOW("本机专属自动化快捷贴", "仅安装了本工具箱的手机生效 · 多条件联动控制", Icons.Outlined.Bolt),
-    CHIP_AND_ROOT_DIAG("本机 NFC 芯片 & 免Root/Root 诊断", "NXP/ST 硬件鉴别 · PixelCardEmulator 双免Root后端授权", Icons.Outlined.Security),
-    VAULT_BACKUP("卡包与保险箱备份恢复 (.nfcbak)", "支持任意口令加密或明文 JSON · 全量与细粒度合并恢复", Icons.Outlined.EnhancedEncryption),
-    HELP_KNOWLEDGE("NFC 协议科普 & 合规声明", "零内置密钥铁律 · 门禁滚动码防刷死指南 · 常见芯片对比", Icons.AutoMirrored.Outlined.HelpOutline)
+    ALIPAY_BLUE_RING("支付宝碰一下", "收款 · 红包 · 小程序 · 蓝环模板", Icons.Outlined.Payments),
+    WIFI_QUICK_CONNECT("Wi-Fi 一碰连", "扫描热点 · 本机密码 · 免装即连", Icons.Outlined.Wifi),
+    GEN4_ULTIMATE_GUI("四代魔术卡", "GTU 参数配置 · 影子模式 · 防失联", Icons.Outlined.AutoFixHigh),
+    HEX_CRC_CALCULATOR("HEX 计算器", "CRC · 值块 · 控制位与编码换算", Icons.Outlined.Calculate),
+    CLI_TERMINAL("终端与 APDU", "原始指令调试与片段库", Icons.Outlined.Terminal),
+    CONTINUOUS_SCANNER("连续盘点", "批量去重扫描与 CSV 导出", Icons.Outlined.QrCodeScanner),
+    AUTOMATION_WORKFLOW("自动化场景", "本机贴卡自动执行多步动作", Icons.Outlined.Bolt),
+    CHIP_AND_ROOT_DIAG("芯片与模拟诊断", "硬件鉴别与免 Root 模拟状态", Icons.Outlined.Security),
+    VAULT_BACKUP("备份与恢复", "口令加密或 JSON 归档迁移", Icons.Outlined.EnhancedEncryption),
+    HELP_KNOWLEDGE("协议科普", "安全规范与常见芯片对比", Icons.AutoMirrored.Outlined.HelpOutline)
 }
 
 /**
@@ -119,21 +119,21 @@ data class CardVisualStyle(
 }
 
 fun resolveCategoryVisualStyle(categoryCode: String): CardVisualStyle = when (categoryCode) {
-    "ACCESS_DOOR" -> CardVisualStyle(Color(0xFF1565C0), Color(0xFF0D47A1), Color(0x33FFFFFF), Icons.Outlined.DoorFront, "门禁通行卡")
-    "LF_ID_ACCESS" -> CardVisualStyle(Color(0xFF00695C), Color(0xFF004D40), Color(0x33FFFFFF), Icons.Outlined.Sensors, "低频 ID 门禁卡")
-    "ELEVATOR_CARD", "ELEVATOR_CTRL" -> CardVisualStyle(Color(0xFF4527A0), Color(0xFF283593), Color(0x33FFFFFF), Icons.Outlined.SettingsInputAntenna, "电梯梯控/加密卡")
-    "COMPOSITE_CARD" -> CardVisualStyle(Color(0xFF00695C), Color(0xFF004D40), Color(0x33FFFFFF), Icons.Outlined.Layers, "门禁梯控复合卡")
-    "TRANSIT_CITY", "CITY_TRANSIT" -> CardVisualStyle(Color(0xFF00838F), Color(0xFF006064), Color(0x33FFFFFF), Icons.Outlined.DirectionsSubway, "城市交通一卡通")
-    "FINANCE_BANK" -> CardVisualStyle(Color(0xFFB71C1C), Color(0xFF880E4F), Color(0x33FFFFFF), Icons.Outlined.CreditCard, "银联/EMV 金融卡")
-    "ALIPAY_TOUCH" -> CardVisualStyle(Color(0xFF1677FF), Color(0xFF0958D9), Color(0x33FFFFFF), Icons.Outlined.Payments, "支付宝碰一碰")
-    "MUSIC_VINYL" -> CardVisualStyle(Color(0xFF212121), Color(0xFF424242), Color(0x33FFD54F), Icons.Outlined.Album, "黑胶音乐唱片")
-    "GAME_AND_APP", "APP_AND_GAME" -> CardVisualStyle(Color(0xFFE65100), Color(0xFFBF360C), Color(0x33FFFFFF), Icons.Outlined.SportsEsports, "应用与游戏直达")
-    "XIAOMI_ECOSYSTEM" -> CardVisualStyle(Color(0xFFFF6900), Color(0xFFD84315), Color(0x33FFFFFF), Icons.Outlined.DevicesOther, "小米/鸿蒙碰一碰")
-    "HUAWEI_ONEHOP" -> CardVisualStyle(Color(0xFFC62828), Color(0xFFAD1457), Color(0x33FFFFFF), Icons.Outlined.DevicesOther, "华为鸿蒙一碰连")
-    "SMART_HOME_TASK", "SMART_AUTOMATION" -> CardVisualStyle(Color(0xFF2E7D32), Color(0xFF1B5E20), Color(0x33FFFFFF), Icons.Outlined.Bolt, "智能自动化场景")
-    "SOCIAL_WIFI_VCARD", "SOCIAL_PARKING_WIFI" -> CardVisualStyle(Color(0xFF0277BD), Color(0xFF01579B), Color(0x33FFFFFF), Icons.Outlined.Wifi, "Wi-Fi / 名片 / 挪车")
-    "AMIIBO_ENCRYPTED_OTHER", "TOY_AND_VAULT" -> CardVisualStyle(Color(0xFF6A1B9A), Color(0xFF4A148C), Color(0x33FFFFFF), Icons.Outlined.EnhancedEncryption, "手办与私密胶囊")
-    else -> CardVisualStyle(Color(0xFF37474F), Color(0xFF263238), Color(0x33FFFFFF), Icons.Outlined.Nfc, "NFC 智能标签")
+    "ACCESS_DOOR" -> CardVisualStyle(Color(0xFF2B5B84), Color(0xFF1E4263), Color(0x33FFFFFF), Icons.Outlined.DoorFront, "高频门禁")
+    "LF_ID_ACCESS" -> CardVisualStyle(Color(0xFF1F6E66), Color(0xFF16524C), Color(0x33FFFFFF), Icons.Outlined.Sensors, "低频门禁")
+    "ELEVATOR_CARD", "ELEVATOR_CTRL" -> CardVisualStyle(Color(0xFF4A3B8C), Color(0xFF332869), Color(0x33FFFFFF), Icons.Outlined.SettingsInputAntenna, "梯控加密")
+    "COMPOSITE_CARD" -> CardVisualStyle(Color(0xFF246960), Color(0xFF194D46), Color(0x33FFFFFF), Icons.Outlined.Layers, "门禁复合卡")
+    "TRANSIT_CITY", "CITY_TRANSIT" -> CardVisualStyle(Color(0xFF1E7582), Color(0xFF155661), Color(0x33FFFFFF), Icons.Outlined.DirectionsSubway, "城市交通")
+    "FINANCE_BANK" -> CardVisualStyle(Color(0xFF9E3342), Color(0xFF782230), Color(0x33FFFFFF), Icons.Outlined.CreditCard, "金融闪付")
+    "ALIPAY_TOUCH" -> CardVisualStyle(Color(0xFF2568D8), Color(0xFF1B4FA8), Color(0x33FFFFFF), Icons.Outlined.Payments, "支付宝碰一下")
+    "MUSIC_VINYL" -> CardVisualStyle(Color(0xFF2B2D33), Color(0xFF3E414A), Color(0x33FFD54F), Icons.Outlined.Album, "音乐唱片")
+    "GAME_AND_APP", "APP_AND_GAME" -> CardVisualStyle(Color(0xFFC45B28), Color(0xFF964219), Color(0x33FFFFFF), Icons.Outlined.SportsEsports, "应用直达")
+    "XIAOMI_ECOSYSTEM" -> CardVisualStyle(Color(0xFFD4652A), Color(0xFFA84A1B), Color(0x33FFFFFF), Icons.Outlined.DevicesOther, "跨端碰一碰")
+    "HUAWEI_ONEHOP" -> CardVisualStyle(Color(0xFFB33939), Color(0xFF8C2727), Color(0x33FFFFFF), Icons.Outlined.DevicesOther, "鸿蒙一碰连")
+    "SMART_HOME_TASK", "SMART_AUTOMATION" -> CardVisualStyle(Color(0xFF2F7547), Color(0xFF215733), Color(0x33FFFFFF), Icons.Outlined.Bolt, "智能场景")
+    "SOCIAL_WIFI_VCARD", "SOCIAL_PARKING_WIFI" -> CardVisualStyle(Color(0xFF286E96), Color(0xFF1C5170), Color(0x33FFFFFF), Icons.Outlined.Wifi, "配网与名片")
+    "AMIIBO_ENCRYPTED_OTHER", "TOY_AND_VAULT" -> CardVisualStyle(Color(0xFF633982), Color(0xFF492863), Color(0x33FFFFFF), Icons.Outlined.EnhancedEncryption, "手办与私密")
+    else -> CardVisualStyle(Color(0xFF3D4B54), Color(0xFF2B363D), Color(0x33FFFFFF), Icons.Outlined.Nfc, "智能标签")
 }
 
 /**

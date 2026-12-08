@@ -45,18 +45,18 @@ data class CardClassificationEvidence(
 object CardProductClassifier {
 
     val BUILT_IN_CATEGORIES = listOf(
-        CardCategoryEntity("ACCESS_DOOR", "小区/公司高频 IC 门禁卡", "door_front", 10, true),
-        CardCategoryEntity("LF_ID_ACCESS", "低频/偏频 ID 门禁卡 (125~500kHz)", "contactless", 15, true),
-        CardCategoryEntity("ELEVATOR_CARD", "电梯梯控 / 加密扇区储值卡", "elevator", 20, true),
-        CardCategoryEntity("TRANSIT_CITY", "城市交通卡 (地铁/公交/八达通)", "directions_subway", 30, true),
-        CardCategoryEntity("FINANCE_BANK", "银行卡 / EMV·银联闪付金融卡", "credit_card", 40, true),
-        CardCategoryEntity("ALIPAY_TOUCH", "支付宝小蓝环 / 碰一下收钱贴", "payments", 50, true),
-        CardCategoryEntity("MUSIC_VINYL", "音乐唱片墙 / 歌单贴", "album", 60, true),
-        CardCategoryEntity("GAME_AND_APP", "游戏直达 / 快捷应用贴", "sports_esports", 70, true),
-        CardCategoryEntity("XIAOMI_ECOSYSTEM", "小米/华为碰一碰生态贴", "smartphone", 80, true),
-        CardCategoryEntity("SMART_HOME_TASK", "智能家居 / 自动化指令贴", "home_iot_device", 90, true),
-        CardCategoryEntity("SOCIAL_WIFI_VCARD", "访客 Wi-Fi / 电子名片 / 挪车贴", "wifi", 100, true),
-        CardCategoryEntity("AMIIBO_ENCRYPTED_OTHER", "潮玩手办 / 加密胶囊与其它", "shield_lock", 110, true)
+        CardCategoryEntity("ACCESS_DOOR", "高频门禁卡", "door_front", 10, true),
+        CardCategoryEntity("LF_ID_ACCESS", "低频ID门禁", "contactless", 15, true),
+        CardCategoryEntity("ELEVATOR_CARD", "梯控与加密卡", "elevator", 20, true),
+        CardCategoryEntity("TRANSIT_CITY", "城市交通卡", "directions_subway", 30, true),
+        CardCategoryEntity("FINANCE_BANK", "金融闪付卡", "credit_card", 40, true),
+        CardCategoryEntity("ALIPAY_TOUCH", "支付宝碰一下", "payments", 50, true),
+        CardCategoryEntity("MUSIC_VINYL", "音乐唱片贴", "album", 60, true),
+        CardCategoryEntity("GAME_AND_APP", "应用直达贴", "sports_esports", 70, true),
+        CardCategoryEntity("XIAOMI_ECOSYSTEM", "跨端一碰连", "smartphone", 80, true),
+        CardCategoryEntity("SMART_HOME_TASK", "智能场景贴", "home_iot_device", 90, true),
+        CardCategoryEntity("SOCIAL_WIFI_VCARD", "配网与名片贴", "wifi", 100, true),
+        CardCategoryEntity("AMIIBO_ENCRYPTED_OTHER", "手办与私密贴", "shield_lock", 110, true)
     )
 
     /** 公开可查的 6 层标准化分类准则表 */

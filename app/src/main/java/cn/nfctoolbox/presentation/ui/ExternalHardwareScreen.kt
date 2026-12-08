@@ -57,7 +57,7 @@ fun ExternalHardwareAndSystemScreen(
                 .padding(horizontal = 14.dp, vertical = 6.dp)
         ) {
             SegmentedTabs(
-                labels = listOf("外设连接·卡槽", "Pixl·机组·算密", "专业专题索引"),
+                labels = listOf("外设卡槽", "指令桥接", "工具索引"),
                 selectedIndex = subTab,
                 onSelected = { subTab = it },
                 modifier = Modifier.fillMaxWidth()

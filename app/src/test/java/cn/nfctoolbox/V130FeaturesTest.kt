@@ -241,4 +241,59 @@ class V130FeaturesTest {
         assertTrue(implSource.contains("_columnsEmulationCardSlots.put(\"fullReportJson\", new TableInfo.Column(\"fullReportJson\", \"TEXT\", true, 0, \"''\", TableInfo.CREATED_FROM_ENTITY))"))
         assertTrue(implSource.contains("_columnsEmulationCardSlots.put(\"ndefRecordsJson\", new TableInfo.Column(\"ndefRecordsJson\", \"TEXT\", true, 0, \"''\", TableInfo.CREATED_FROM_ENTITY))"))
     }
+
+    @Test
+    fun `v132 AppSettings migratedLegibility upgrades legacy low contrast glass and wallpaper defaults`() {
+        val legacySettings = cn.nfctoolbox.zeroui.data.AppSettings(
+            glassIntensity = 62,
+            glassBlurRadiusDp = 18f,
+            glassTintAlpha = 0.22f,
+            glassBorderAlpha = 0.24f,
+            glassBackdropDimAlpha = 0.08f,
+            wallpaperDimAlpha = 0.24f,
+            wallpaperCardOpacity = 0.72f,
+            extras = cn.nfctoolbox.zeroui.data.AppearanceExtras(
+                topBar = cn.nfctoolbox.zeroui.data.TopBarStyle.Large
+            ),
+            v132LegibilityMigrated = false
+        )
+        val migrated = legacySettings.migratedLegibility()
+        assertTrue(migrated.v132LegibilityMigrated)
+        assertEquals(78, migrated.glassIntensity)
+        assertEquals(26f, migrated.glassBlurRadiusDp, 0.001f)
+        assertEquals(0.46f, migrated.glassTintAlpha, 0.001f)
+        assertEquals(0.28f, migrated.glassBorderAlpha, 0.001f)
+        assertEquals(0.16f, migrated.glassBackdropDimAlpha, 0.001f)
+        assertEquals(0.32f, migrated.wallpaperDimAlpha, 0.001f)
+        assertEquals(0.88f, migrated.wallpaperCardOpacity, 0.001f)
+        assertEquals(cn.nfctoolbox.zeroui.data.TopBarStyle.Compact, migrated.extras.topBar)
+
+        // Custom user values above floor remain untouched
+        val customSettings = cn.nfctoolbox.zeroui.data.AppSettings(
+            glassIntensity = 85,
+            glassBlurRadiusDp = 30f,
+            glassTintAlpha = 0.52f,
+            wallpaperCardOpacity = 0.91f,
+            v132LegibilityMigrated = false
+        ).migratedLegibility()
+        assertEquals(85, customSettings.glassIntensity)
+        assertEquals(30f, customSettings.glassBlurRadiusDp, 0.001f)
+        assertEquals(0.52f, customSettings.glassTintAlpha, 0.001f)
+        assertEquals(0.91f, customSettings.wallpaperCardOpacity, 0.001f)
+    }
+
+    @Test
+    fun `v132 WriteEcosystemCategory and CreativeWorkshopTools enforce concise labels and 8 grid entries`() {
+        cn.nfctoolbox.domain.ndef.WriteEcosystemCategory.entries.forEach { category ->
+            assertTrue(
+                "Category title '${category.titleZh}' exceeds 8 chars",
+                category.titleZh.length <= 8
+            )
+        }
+        assertEquals(8, cn.nfctoolbox.presentation.ui.CreativeWorkshopTools.size)
+        assertEquals(
+            8,
+            cn.nfctoolbox.presentation.ui.CreativeWorkshopTools.map { it.id }.toSet().size
+        )
+    }
 }

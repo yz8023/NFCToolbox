@@ -64,7 +64,7 @@ fun MifareAndMagicLabScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             SegmentedTabs(
-                labels = listOf("扇区工作台", "密钥库 (0内置)", "魔术卡·防刷死"),
+                labels = listOf("扇区读写", "密钥字典", "魔术卡"),
                 selectedIndex = subTab,
                 onSelected = { subTab = it },
                 modifier = Modifier.weight(1f)

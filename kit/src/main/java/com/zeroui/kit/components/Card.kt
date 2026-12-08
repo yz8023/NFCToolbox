@@ -74,9 +74,9 @@ private val SegmentInnerRadius = 4.dp
 private val SegmentGap = 2.dp
 private val MaterialCardRadius = 16.dp
 
-private const val BlurTintAlpha = 0.68f
-private const val LiquidTintAlpha = 0.35f
-private const val TranslucentAlpha = 0.78f
+private const val BlurTintAlpha = 0.84f
+private const val LiquidTintAlpha = 0.72f
+private const val TranslucentAlpha = 0.90f
 
 /** True inside a Material segmented list. */
 private val LocalInSegmentedList = staticCompositionLocalOf { false }
@@ -203,19 +203,17 @@ private fun GlassCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val alpha = LocalCardAlpha.current
+    val hasPageBackground = com.zeroui.kit.glass.LocalPageBackground.current != null
     if (isMaterial()) {
-        // Over a custom wallpaper the M3 card goes lighter on its feet so the
-        // shared image keeps reading through.
-        val pageFade = if (com.zeroui.kit.glass.LocalPageBackground.current != null) 0.72f else 1f
-        // Material cards follow the theme dye (half strength).
+        val pageFade = if (hasPageBackground) 0.90f else 1f
         val materialTint = lerp(
             MaterialTheme.colorScheme.surfaceBright,
             MaterialTheme.colorScheme.primary,
-            com.zeroui.kit.glass.LocalGlassTuning.current.primaryMix * 0.5f,
+            com.zeroui.kit.glass.LocalGlassTuning.current.primaryMix * 0.28f,
         )
         MaterialCard(
             modifier,
-            materialTint.copy(alpha = TranslucentAlpha * alpha * pageFade),
+            materialTint.copy(alpha = (TranslucentAlpha * alpha * pageFade).coerceIn(0.18f, 0.96f)),
             MaterialTheme.colorScheme.onSurface,
             cornerRadius,
             contentPadding,
@@ -232,52 +230,52 @@ private fun GlassCard(
     val squircle = rememberSquircleShape(cornerRadius)
     val intensity = LocalLiquidIntensity.current
     val tuning = LocalGlassTuning.current
-    // The card material is an OPTIMIZATION, not a theme: the shell stays in
-    // its glass mode and only the cards follow the user's material pick.
+    val subtlePrimaryMix = (tuning.primaryMix * 0.45f).coerceAtMost(0.14f)
+    val effectiveLiquidAlpha = if (hasPageBackground) {
+        (tuning.tintAlpha.coerceAtLeast(LiquidTintAlpha) * alpha).coerceIn(0.18f, 0.94f)
+    } else {
+        (tuning.tintAlpha.coerceAtLeast(0.58f) * alpha).coerceIn(0.18f, 0.94f)
+    }
+    val effectiveBlurRadius = if (hasPageBackground) {
+        tuning.blurRadius.coerceAtLeast(18.dp)
+    } else {
+        tuning.blurRadius.coerceAtLeast(12.dp)
+    }
     val material = com.zeroui.kit.glass.LocalCardMaterial.current
     val glassModifier = when {
         material == com.zeroui.kit.theme.CardMaterial.Solid -> modifier
         liquid != null && material == com.zeroui.kit.theme.CardMaterial.Liquid -> modifier.liquidGlassOver(
             backdrop = liquid.sampled,
             shape = { RoundedCornerShape(cornerRadius) },
-            // Micro-dye: a tiny, adjustable mix of the theme colour into the
-            // surface tint keeps glass neutral-looking on any palette.
-            tint = lerp(base, MiuixTheme.colorScheme.primary, tuning.primaryMix),
-            blurRadius = tuning.blurRadius,
-            refractionHeight = tuning.refractionHeightDp.dp,
-            refractionAmount = tuning.refractionAmountDp.dp,
+            tint = lerp(base, MiuixTheme.colorScheme.primary, subtlePrimaryMix),
+            blurRadius = effectiveBlurRadius,
+            refractionHeight = (tuning.refractionHeightDp * 0.7f).dp,
+            refractionAmount = (tuning.refractionAmountDp * 0.7f).dp,
             intensity = intensity,
             vibrancy = tuning.vibrancy,
-            chromaticAberration = tuning.chromaticAberration,
-            tintAlpha = tuning.tintAlpha * alpha,
-            highlightAlpha = tuning.borderAlpha,
+            chromaticAberration = false,
+            tintAlpha = effectiveLiquidAlpha,
+            highlightAlpha = (tuning.borderAlpha * 0.55f).coerceIn(0.12f, 0.65f),
             shadow = null,
         )
-        // Frosted/advanced material: milkier tint and heavier blur, and by
-        // design NO lens edge / highlight / chromatic aberration — that trio
-        // is the liquid glass signature. The two materials stay distinct.
         blur != null -> modifier.frostedGlass(
             backdrop = blur,
             shape = squircle,
-            // Frosted cards take the theme dye too.
-            tint = lerp(base, MiuixTheme.colorScheme.primary, tuning.primaryMix)
-                .copy(alpha = BlurTintAlpha * alpha),
-            blurRadius = tuning.scaledBlur(34f.dp).value,
+            tint = lerp(base, MiuixTheme.colorScheme.primary, subtlePrimaryMix)
+                .copy(alpha = (BlurTintAlpha * alpha).coerceIn(0.20f, 0.95f)),
+            blurRadius = tuning.scaledBlur(36f.dp).value,
         )
-        // Liquid shell but frosted cards: emulate the pane over the liquid
-        // backdrop — heavy blur, zero refraction, no colour fringes.
         liquid != null -> modifier.liquidGlassOver(
             backdrop = liquid.sampled,
             shape = { RoundedCornerShape(cornerRadius) },
-            // Frosted emulation over a liquid shell: dye as well.
-            tint = lerp(base, MiuixTheme.colorScheme.primary, tuning.primaryMix),
-            blurRadius = tuning.scaledBlur(34f.dp),
+            tint = lerp(base, MiuixTheme.colorScheme.primary, subtlePrimaryMix),
+            blurRadius = tuning.scaledBlur(36f.dp),
             refractionHeight = 0f.dp,
             refractionAmount = 0f.dp,
             intensity = intensity,
             vibrancy = tuning.vibrancy,
             chromaticAberration = false,
-            tintAlpha = BlurTintAlpha * alpha,
+            tintAlpha = (BlurTintAlpha * alpha).coerceIn(0.20f, 0.95f),
             highlightAlpha = 0.15f,
             shadow = null,
         )

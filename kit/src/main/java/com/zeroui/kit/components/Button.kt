@@ -92,8 +92,11 @@ fun Button(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val scheme = MiuixTheme.colorScheme
+                val resolvedContentColor = contentColor.takeOrElse {
+                    if (variant == ButtonVariant.Primary) scheme.onPrimary else scheme.onSurface
+                }
                 ProvideContentColor(
-                    if (variant == ButtonVariant.Primary) scheme.onPrimary else scheme.onSurface,
+                    if (enabled) resolvedContentColor else resolvedContentColor.copy(alpha = 0.45f),
                 ) {
                     content()
                 }
@@ -298,27 +301,27 @@ private fun Modifier.glassButton(
     val tuning = LocalGlassTuning.current
     val scheme = MiuixTheme.colorScheme
     val tint = dye.takeOrElse {
-        if (variant == ButtonVariant.Primary) scheme.primary else scheme.surface
+        if (variant == ButtonVariant.Primary) scheme.primary else scheme.surfaceContainerHigh
     }
     val tintAlpha = if (dye.isSpecified) {
-        0.45f
+        0.72f
     } else if (variant == ButtonVariant.Primary) {
-        (0.30f + tuning.primaryMix).coerceAtMost(0.55f)
+        0.78f
     } else {
-        tuning.tintAlpha
+        (tuning.tintAlpha + 0.22f).coerceIn(0.62f, 0.88f)
     }
     return liquidGlassOver(
         backdrop = liquid.sampled,
         shape = { RoundedCornerShape(cornerRadius) },
         tint = tint,
         blurRadius = tuning.blurRadius,
-        refractionHeight = tuning.refractionHeightDp.dp,
-        refractionAmount = tuning.refractionAmountDp.dp,
+        refractionHeight = (tuning.refractionHeightDp * 0.65f).dp,
+        refractionAmount = (tuning.refractionAmountDp * 0.65f).dp,
         intensity = 1f,
         vibrancy = tuning.vibrancy,
-        chromaticAberration = tuning.chromaticAberration,
+        chromaticAberration = false,
         tintAlpha = tintAlpha,
-        highlightAlpha = tuning.borderAlpha,
+        highlightAlpha = (tuning.borderAlpha * 0.55f).coerceIn(0.15f, 0.65f),
         shadow = null,
     )
 }

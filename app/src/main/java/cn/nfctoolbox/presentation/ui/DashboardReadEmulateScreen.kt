@@ -1050,22 +1050,21 @@ private fun QuickToolsGridCard(
     onOpenReverseNumber: () -> Unit
 ) {
     val colors = ZeroTheme.colors
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        insideMargin = PaddingValues(18.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("高频实验室与核心专板", style = ZeroTheme.typography.label, fontWeight = FontWeight.Bold)
+                Text("快捷工具箱", style = ZeroTheme.typography.title, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(1f))
-                Text(
-                    "0 内置密钥 · 真机射频",
-                    style = ZeroTheme.typography.caption,
-                    color = colors.accent
-                )
+                StatusPillBadge(text = "真机射频", active = false)
             }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 QuickEntryTile(
                     modifier = Modifier.weight(1f),
-                    title = "支付宝碰一碰",
-                    subtitle = "相机扫码即写",
+                    title = "支付宝碰一下",
+                    subtitle = "扫码即写",
                     icon = Icons.Outlined.Payments,
                     highlight = true,
                     onClick = { onOpenSubTool(SubToolRoute.ALIPAY_BLUE_RING) }
@@ -1073,7 +1072,7 @@ private fun QuickToolsGridCard(
                 QuickEntryTile(
                     modifier = Modifier.weight(1f),
                     title = "Wi-Fi 一碰连",
-                    subtitle = "周围热点/本机密码",
+                    subtitle = "免密连接",
                     icon = Icons.Outlined.Wifi,
                     highlight = true,
                     onClick = { onOpenSubTool(SubToolRoute.WIFI_QUICK_CONNECT) }
@@ -1081,30 +1080,30 @@ private fun QuickToolsGridCard(
                 QuickEntryTile(
                     modifier = Modifier.weight(1f),
                     title = "智能克隆",
-                    subtitle = "M1 / NDEF 复制",
+                    subtitle = "复制卡片",
                     icon = Icons.Outlined.FileCopy,
                     onClick = onStartClone
                 )
             }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 QuickEntryTile(
                     modifier = Modifier.weight(1f),
-                    title = "Gen4 魔术卡",
-                    subtitle = "0xCF 全能配置",
+                    title = "四代魔术卡",
+                    subtitle = "参数配置",
                     icon = Icons.Outlined.AutoFixHigh,
                     onClick = { onOpenSubTool(SubToolRoute.GEN4_ULTIMATE_GUI) }
                 )
                 QuickEntryTile(
                     modifier = Modifier.weight(1f),
-                    title = "终端 CLI",
-                    subtitle = "PM3/APDU 指令",
+                    title = "终端指令",
+                    subtitle = "APDU 调试",
                     icon = Icons.Outlined.Terminal,
                     onClick = { onOpenSubTool(SubToolRoute.CLI_TERMINAL) }
                 )
                 QuickEntryTile(
                     modifier = Modifier.weight(1f),
                     title = "连续盘点",
-                    subtitle = "批量扫 8H10D",
+                    subtitle = "批量扫卡",
                     icon = Icons.Outlined.QrCodeScanner,
                     onClick = { onOpenSubTool(SubToolRoute.CONTINUOUS_SCANNER) }
                 )
@@ -1115,10 +1114,10 @@ private fun QuickToolsGridCard(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                ZeroActionChip(label = "喷码反推 UID", leadingIcon = Icons.Outlined.Pin, onClick = onOpenReverseNumber)
-                ZeroActionChip(label = "天线甜区压测", leadingIcon = Icons.Outlined.Speed, onClick = onStartRfBenchmark)
-                ZeroActionChip(label = "HEX/CRC 计算", leadingIcon = Icons.Outlined.Calculate, onClick = { onOpenSubTool(SubToolRoute.HEX_CRC_CALCULATOR) })
-                ZeroActionChip(label = "11大外设连接", leadingIcon = Icons.Outlined.Usb, onClick = { onSwitchTab(MainNavTab.HARDWARE_VAULT) })
+                ZeroActionChip(label = "喷码反推", leadingIcon = Icons.Outlined.Pin, onClick = onOpenReverseNumber)
+                ZeroActionChip(label = "耦合压测", leadingIcon = Icons.Outlined.Speed, onClick = onStartRfBenchmark)
+                ZeroActionChip(label = "HEX 计算", leadingIcon = Icons.Outlined.Calculate, onClick = { onOpenSubTool(SubToolRoute.HEX_CRC_CALCULATOR) })
+                ZeroActionChip(label = "外设连接", leadingIcon = Icons.Outlined.Usb, onClick = { onSwitchTab(MainNavTab.HARDWARE_VAULT) })
             }
         }
     }
@@ -1134,32 +1133,38 @@ private fun QuickEntryTile(
     onClick: () -> Unit
 ) {
     val colors = ZeroTheme.colors
+    val shape = RoundedCornerShape(14.dp)
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (highlight) colors.accentContainer else colors.outline.copy(alpha = 0.22f))
+            .clip(shape)
+            .background(if (highlight) colors.accent.copy(alpha = 0.11f) else colors.outline.copy(alpha = 0.11f))
+            .border(
+                width = 1.dp,
+                color = if (highlight) colors.accent.copy(alpha = 0.28f) else colors.outline.copy(alpha = 0.20f),
+                shape = shape
+            )
             .clickable { onClick() }
-            .padding(horizontal = 10.dp, vertical = 10.dp)
+            .padding(horizontal = 12.dp, vertical = 12.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (highlight) colors.onAccentContainer else colors.accent,
+                tint = colors.accent,
                 modifier = Modifier.size(20.dp)
             )
             Text(
                 text = title,
                 style = ZeroTheme.typography.label,
-                fontWeight = FontWeight.Bold,
-                color = if (highlight) colors.onAccentContainer else colors.content,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.content,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = subtitle,
                 style = ZeroTheme.typography.caption,
-                color = if (highlight) colors.onAccentContainer.copy(alpha = 0.8f) else colors.contentMuted,
+                color = colors.contentMuted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1258,18 +1263,25 @@ private fun LiveEmulationStripCard(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     slots.forEach { slot ->
                         val hasNdef = slot.hceNdefHex.isNotBlank() || slot.ndefRecordsJson.isNotBlank()
+                        val isSlotActive = slot.isActive && (readerPausedForEmulation || activeTier != EmulationActiveTier.NONE)
+                        val slotShape = RoundedCornerShape(14.dp)
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(slotShape)
                                 .background(
-                                    if (slot.isActive && (readerPausedForEmulation || activeTier != EmulationActiveTier.NONE)) {
-                                        colors.accentContainer
+                                    if (isSlotActive) {
+                                        colors.accent.copy(alpha = 0.12f)
                                     } else {
-                                        colors.outline.copy(alpha = 0.20f)
+                                        colors.outline.copy(alpha = 0.12f)
                                     }
                                 )
-                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                                .border(
+                                    width = 1.dp,
+                                    color = if (isSlotActive) colors.accent.copy(alpha = 0.34f) else colors.outline.copy(alpha = 0.20f),
+                                    shape = slotShape
+                                )
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {

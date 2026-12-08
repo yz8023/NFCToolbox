@@ -198,9 +198,9 @@ fun WalletCategoriesScreen(
         ) {
             SegmentedTabs(
                 labels = listOf(
-                    "我的卡包 (${allReadHistory.size})",
-                    "模拟卡槽 (${slots.size})",
-                    "写入日志 (${writeHistory.size})"
+                    "卡包 (${allReadHistory.size})",
+                    "卡槽 (${slots.size})",
+                    "日志 (${writeHistory.size})"
                 ),
                 selectedIndex = subTabIndex,
                 onSelected = { subTabIndex = it },

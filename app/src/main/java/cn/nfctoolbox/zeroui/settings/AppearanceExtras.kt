@@ -91,7 +91,7 @@ data class AppearanceExtras(
     val bgCards: CardMaterial = CardMaterial.Liquid,
     val bgScope: BackgroundScope = BackgroundScope.All,
     val bgCardAlpha: Int = 100,
-    val topBar: TopBarStyle = TopBarStyle.Large,
+    val topBar: TopBarStyle = TopBarStyle.Compact,
     val topBarBlur: Boolean = true,
     val bottomBarBlur: Boolean = true,
     val elasticScroll: Boolean = true,

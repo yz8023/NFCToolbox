@@ -140,30 +140,33 @@ fun ZeroSelectableChip(
     trailingIcon: (@Composable () -> Unit)? = null
 ) {
     val colors = ZeroTheme.colors
-    val bgColor = if (selected) colors.accent else colors.outline.copy(alpha = 0.22f)
-    val fgColor = if (selected) colors.onAccent else colors.content
+    val shape = RoundedCornerShape(12.dp)
+    val bgColor = if (selected) colors.accent.copy(alpha = 0.14f) else colors.outline.copy(alpha = 0.12f)
+    val borderColor = if (selected) colors.accent.copy(alpha = 0.36f) else colors.outline.copy(alpha = 0.22f)
+    val fgColor = if (selected) colors.accent else colors.content
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(50))
+            .clip(shape)
             .background(bgColor)
+            .border(1.dp, borderColor, shape)
             .clickable(role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         if (leadingIcon != null) {
             Icon(
                 imageVector = leadingIcon,
                 contentDescription = null,
                 tint = fgColor,
-                modifier = Modifier.size(15.dp)
+                modifier = Modifier.size(16.dp)
             )
         }
         Text(
             text = label,
             style = ZeroTheme.typography.caption,
             color = fgColor,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -183,21 +186,23 @@ fun ZeroActionChip(
     enabled: Boolean = true
 ) {
     val colors = ZeroTheme.colors
-    val fg = if (enabled) colors.accent else colors.contentMuted.copy(alpha = 0.5f)
+    val shape = RoundedCornerShape(12.dp)
+    val fg = if (enabled) colors.content else colors.contentMuted.copy(alpha = 0.5f)
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(50))
-            .background(colors.accent.copy(alpha = if (enabled) 0.13f else 0.06f))
+            .clip(shape)
+            .background(colors.outline.copy(alpha = if (enabled) 0.14f else 0.06f))
+            .border(1.dp, colors.outline.copy(alpha = if (enabled) 0.24f else 0.10f), shape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .padding(horizontal = 13.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         if (leadingIcon != null) {
             Icon(
                 imageVector = leadingIcon,
                 contentDescription = null,
-                tint = fg,
+                tint = if (enabled) colors.accent else fg,
                 modifier = Modifier.size(15.dp)
             )
         }
@@ -205,7 +210,7 @@ fun ZeroActionChip(
             text = label,
             style = ZeroTheme.typography.caption,
             color = fg,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -285,19 +290,29 @@ fun LiveRfStatusBanner(
 ) {
     val colors = ZeroTheme.colors
     val isSpecialArmed = activeMode != ActiveTagMode.READ_INSPECT
-    val accentColor = when {
+    var expanded by remember { mutableStateOf(false) }
+    val dotColor = when {
         busy -> colors.accent
         isSpecialArmed -> colors.accent
         emulationTier != EmulationActiveTier.NONE -> colors.success
-        else -> colors.accent
+        extStatus.connected || hwStatus.isNfcEnabled -> colors.success
+        else -> colors.contentMuted
+    }
+    val summaryText = when {
+        busy || isSpecialArmed || expanded -> statusBannerZh
+        extStatus.connected -> "外设已连 (${extStatus.deviceName.take(12)})"
+        hwStatus.hasNfcHardware -> if (hwStatus.isNfcEnabled) "贴近卡片即可读取" else "请先开启系统 NFC 开关"
+        else -> "本机无内置 NFC · 可连接外设"
     }
 
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .padding(horizontal = 14.dp, vertical = 3.dp)
             .animateContentSize(),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+        cornerRadius = 14.dp,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+        onClick = { expanded = !expanded }
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -305,87 +320,49 @@ fun LiveRfStatusBanner(
         ) {
             if (busy) {
                 LoadingIndicator(
-                    size = 18.dp,
-                    strokeWidth = 2.2.dp,
-                    color = accentColor
+                    size = 15.dp,
+                    strokeWidth = 2.dp,
+                    color = dotColor
                 )
             } else {
-                Icon(
-                    imageVector = if (extStatus.connected) Icons.Outlined.Usb else Icons.Outlined.Sensors,
-                    contentDescription = null,
-                    tint = accentColor,
-                    modifier = Modifier.size(19.dp)
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(dotColor)
                 )
             }
             Text(
                 text = activeModeLabelZh(activeMode),
-                style = ZeroTheme.typography.label,
-                fontWeight = FontWeight.Bold,
-                color = colors.content
+                style = ZeroTheme.typography.caption,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.content,
+                maxLines = 1
             )
-            Spacer(Modifier.weight(1f))
-
-            StatusPillBadge(
-                text = when {
-                    extStatus.connected -> "外设: ${extStatus.deviceName.take(10)}"
-                    !hwStatus.hasNfcHardware -> "无内置NFC(可连外设)"
-                    hwStatus.isNfcEnabled -> "本机NFC就绪"
-                    else -> "NFC开关已关"
-                },
-                active = extStatus.connected || hwStatus.isNfcEnabled
+            Text(
+                text = "·",
+                style = ZeroTheme.typography.caption,
+                color = colors.contentMuted
+            )
+            Text(
+                text = summaryText,
+                modifier = Modifier.weight(1f),
+                style = ZeroTheme.typography.caption,
+                color = colors.contentMuted,
+                maxLines = if (expanded) 3 else 1,
+                overflow = TextOverflow.Ellipsis
             )
             if (rfFieldEvent.fieldOn) {
-                StatusPillBadge(text = "读卡场强 ON", active = true)
+                StatusPillBadge(text = "场强", active = true)
             }
-        }
-
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = statusBannerZh,
-            style = ZeroTheme.typography.caption,
-            color = colors.contentMuted,
-            maxLines = 3,
-            overflow = TextOverflow.Ellipsis
-        )
-
-        if (busy || isSpecialArmed || extStatus.connected || emulationTier != EmulationActiveTier.NONE) {
-            Spacer(Modifier.height(6.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (busy) {
-                    Button(
-                        onClick = onCancelBusy,
-                        minHeight = 30.dp,
-                        insideMargin = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
-                    ) {
-                        Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("取消任务", fontSize = 12.sp)
-                    }
-                }
-                if (isSpecialArmed && !busy) {
-                    TextButton(
-                        text = "切回常规读卡",
-                        onClick = onResetToReadMode,
-                        minHeight = 30.dp,
-                        insideMargin = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        textStyle = ZeroTheme.typography.caption
-                    )
-                }
-                if (extStatus.connected && !busy) {
-                    Button(
-                        onClick = onTriggerExternalPoll,
-                        variant = ButtonVariant.Primary,
-                        minHeight = 30.dp,
-                        insideMargin = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Icon(Icons.Outlined.Radar, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("外设立即寻卡执行", fontSize = 12.sp)
-                    }
-                }
+            when {
+                busy -> ZeroActionChip(label = "取消", onClick = onCancelBusy)
+                isSpecialArmed -> ZeroActionChip(label = "恢复读卡", onClick = onResetToReadMode)
+                extStatus.connected -> ZeroActionChip(
+                    label = "寻卡",
+                    leadingIcon = Icons.Outlined.Radar,
+                    onClick = onTriggerExternalPoll
+                )
             }
         }
     }
@@ -393,47 +370,52 @@ fun LiveRfStatusBanner(
 
 @Composable
 fun StatusPillBadge(text: String, active: Boolean) {
-    Badge(
+    val colors = ZeroTheme.colors
+    val fg = if (active) colors.accent else colors.contentMuted
+    val bg = if (active) colors.accent.copy(alpha = 0.11f) else colors.outline.copy(alpha = 0.14f)
+    Text(
         text = text,
-        accent = active,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(bg)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        color = fg,
         fontSize = 11.sp,
-        fontWeight = FontWeight.SemiBold,
-        cornerRadius = 50.dp,
-        horizontalPadding = 8.dp,
-        verticalPadding = 3.dp
+        fontWeight = FontWeight.Medium,
+        maxLines = 1
     )
 }
 
 fun activeModeLabelZh(mode: ActiveTagMode): String = when (mode) {
-    ActiveTagMode.READ_INSPECT -> "全协议读卡体检模式"
-    ActiveTagMode.WRITE_SINGLE_NDEF -> "待写入单张 NDEF 标签"
-    ActiveTagMode.WRITE_ASCII_MIRROR_URL -> "待写入 NTAG 硬件动态镜像 URL"
-    ActiveTagMode.BATCH_WRITE -> "流水线批量连续写卡中"
-    ActiveTagMode.COPY_READ_SOURCE -> "智能克隆 · 第 1 步：请贴源卡"
-    ActiveTagMode.COPY_WRITE_TARGET -> "智能克隆 · 第 2 步：请贴目标空白卡"
-    ActiveTagMode.FORMAT_BLANK_NDEF -> "待执行空白 NDEF 格式化"
-    ActiveTagMode.ERASE_TAG_DATA -> "待清空标签用户数据区"
-    ActiveTagMode.LOCK_READ_ONLY -> "⚠️ 待永久锁定卡片只读"
-    ActiveTagMode.SEAL_UFUID_CARD -> "⚠️ 待执行 UFUID 0xE100 永久封卡"
-    ActiveTagMode.NTAG_SET_PASSWORD -> "待设置 NTAG21x 密码保护"
-    ActiveTagMode.NTAG_CLEAR_PASSWORD -> "待解除 NTAG21x 密码保护"
-    ActiveTagMode.MIFARE_READ_DUMP -> "M1 扇区转储读取就绪"
-    ActiveTagMode.MIFARE_WRITE_DUMP -> "M1 扇区镜像烧录就绪"
-    ActiveTagMode.MIFARE_WRITE_UID_BLOCK0 -> "魔术卡 0 扇区 UID 改号就绪"
-    ActiveTagMode.MIFARE_DETECT_MAGIC_GENERATION -> "全代系魔术白卡无损探测就绪"
-    ActiveTagMode.MIFARE_VALUE_BLOCK_OP -> "M1 值块硬件充扣操作就绪"
-    ActiveTagMode.ROLLING_CODE_SNAPSHOT_BEFORE -> "防刷死审计 · 采集刷前快照"
-    ActiveTagMode.ROLLING_CODE_COMPARE_AFTER -> "防刷死审计 · 对比刷后快照"
-    ActiveTagMode.DESFIRE_INSPECT_APPS -> "DESFire AID 应用枚举就绪"
-    ActiveTagMode.NTAG_WRITE_RAW_BIN -> "NTAG .bin 防变砖安全烧录就绪"
-    ActiveTagMode.ULTRALIGHT_C_3DES_AUTH -> "Ultralight C 双向 3DES 认证就绪"
-    ActiveTagMode.RF_STABILITY_BENCHMARK -> "天线甜区耦合与延迟压测就绪"
-    ActiveTagMode.WRITE_ALIPAY_TOUCH_TAG -> "支付宝碰一碰双步保序写入就绪"
-    ActiveTagMode.READ_ALIPAY_BLUE_RING_TEMPLATE -> "读取实体小蓝环提取商家模板中"
-    ActiveTagMode.GEN4_READ_CONFIG -> "Gen4 Ultimate Magic 读取配置中"
-    ActiveTagMode.GEN4_EXECUTE_GUI_CONFIG -> "Gen4 Ultimate Magic 全量烧录就绪"
-    ActiveTagMode.UNIVERSAL_UID_CHANGER -> "全代系通用 UID 改写器就绪"
-    ActiveTagMode.CONTINUOUS_TAG_SCANNER -> "连续标签盘点扫描中"
+    ActiveTagMode.READ_INSPECT -> "读卡就绪"
+    ActiveTagMode.WRITE_SINGLE_NDEF -> "待贴卡写入"
+    ActiveTagMode.WRITE_ASCII_MIRROR_URL -> "待写动态镜像"
+    ActiveTagMode.BATCH_WRITE -> "批量连写中"
+    ActiveTagMode.COPY_READ_SOURCE -> "克隆 · 贴源卡"
+    ActiveTagMode.COPY_WRITE_TARGET -> "克隆 · 贴目标卡"
+    ActiveTagMode.FORMAT_BLANK_NDEF -> "待初始化 NDEF"
+    ActiveTagMode.ERASE_TAG_DATA -> "待清空数据"
+    ActiveTagMode.LOCK_READ_ONLY -> "待锁只读"
+    ActiveTagMode.SEAL_UFUID_CARD -> "待执行封卡"
+    ActiveTagMode.NTAG_SET_PASSWORD -> "待设密码"
+    ActiveTagMode.NTAG_CLEAR_PASSWORD -> "待解密码"
+    ActiveTagMode.MIFARE_READ_DUMP -> "待读 M1 扇区"
+    ActiveTagMode.MIFARE_WRITE_DUMP -> "待写 M1 镜像"
+    ActiveTagMode.MIFARE_WRITE_UID_BLOCK0 -> "待改写 UID"
+    ActiveTagMode.MIFARE_DETECT_MAGIC_GENERATION -> "待探测魔术卡"
+    ActiveTagMode.MIFARE_VALUE_BLOCK_OP -> "待操作值块"
+    ActiveTagMode.ROLLING_CODE_SNAPSHOT_BEFORE -> "采集刷前快照"
+    ActiveTagMode.ROLLING_CODE_COMPARE_AFTER -> "对比刷后快照"
+    ActiveTagMode.DESFIRE_INSPECT_APPS -> "待枚举 DESFire"
+    ActiveTagMode.NTAG_WRITE_RAW_BIN -> "待烧录 .bin"
+    ActiveTagMode.ULTRALIGHT_C_3DES_AUTH -> "待 3DES 认证"
+    ActiveTagMode.RF_STABILITY_BENCHMARK -> "射频压测就绪"
+    ActiveTagMode.WRITE_ALIPAY_TOUCH_TAG -> "待写支付宝贴"
+    ActiveTagMode.READ_ALIPAY_BLUE_RING_TEMPLATE -> "提取蓝环模板"
+    ActiveTagMode.GEN4_READ_CONFIG -> "读取四代配置"
+    ActiveTagMode.GEN4_EXECUTE_GUI_CONFIG -> "烧录四代配置"
+    ActiveTagMode.UNIVERSAL_UID_CHANGER -> "通用改号就绪"
+    ActiveTagMode.CONTINUOUS_TAG_SCANNER -> "连续盘点中"
 }
 
 /** 拟物化卡片组件（12 大分类专属渐变、芯片纹理、黑胶圆盘/交通余额/蓝环徽章展示） */
