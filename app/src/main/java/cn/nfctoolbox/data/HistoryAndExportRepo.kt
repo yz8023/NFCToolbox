@@ -401,9 +401,7 @@ class HistoryAndTemplateRepository(private val db: AppDatabase) {
         runCatching { json.decodeFromString<List<NdefRecordModel>>(entity.recordsJson) }.getOrDefault(emptyList())
 
     suspend fun ensureStarterTemplatesSeeded() {
-        if (db.cardCategoryDao().count() == 0) {
-            db.cardCategoryDao().upsertAll(CardProductClassifier.BUILT_IN_CATEGORIES)
-        }
+        // 注意：绝不预先生成空卡包分类！卡包分类将严格按实际读取到的卡片类型动态聚合生成
         if (db.writeTemplateDao().count() > 0) return
         saveTemplate("家庭访客 WiFi 一碰连", "社交名片与Wi-Fi", listOf(NdefRecordModel.WifiNetwork("MyHome_5G", "12345678")), pinned = true)
         saveTemplate("网易云音乐黑胶唱片模板", "音乐唱片墙", listOf(NdefRecordModel.AppLaunch("com.netease.cloudmusic", "orpheus://song/186016?autoplay=1", true)), pinned = true)

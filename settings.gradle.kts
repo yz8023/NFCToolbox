@@ -21,4 +21,5 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "NFCToolbox"
+include(":kit")
 include(":app")

@@ -20,12 +20,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.nfctoolbox.data.CardProductClassifier
 import cn.nfctoolbox.data.HistoryExportFormat
 import cn.nfctoolbox.data.ReadHistoryEntity
 import cn.nfctoolbox.presentation.NfcToolboxViewModel
 import cn.nfctoolbox.presentation.ToolboxUiState
+import com.zeroui.kit.components.Card as ZeroCard
+import com.zeroui.kit.components.SegmentedTabs
 import kotlinx.coroutines.launch
 
+/**
+ * 动态按需聚合的分类卡包：
+ * - 绝不预先建立空白分类！
+ * - 仅根据用户实际读取/归档的卡片动态生成对应分类组（例如读取了 10 张银行卡，卡包内只会展示「银行卡 (10)」这一组，点开或筛选即可查看全部 10 张卡片）。
+ */
 @Composable
 fun WalletCategoriesScreen(
     viewModel: NfcToolboxViewModel,
@@ -34,19 +42,32 @@ fun WalletCategoriesScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val categories by viewModel.cardCategories.collectAsState()
+    val dynamicCategories by viewModel.cardCategories.collectAsState()
+    val assignableCatalog by viewModel.allAssignableCategoryCatalog.collectAsState()
     val allReadHistory by viewModel.readHistory.collectAsState()
     val filteredHistory by viewModel.filteredReadHistory.collectAsState()
     val writeHistory by viewModel.writeHistory.collectAsState()
     val slots by viewModel.emulationSlots.collectAsState()
 
-    var subTabIndex by remember { mutableIntStateOf(0) } // 0=读取卡包, 1=模拟卡槽, 2=写入记录
+    var subTabIndex by remember { mutableIntStateOf(0) } // 0=动态分类卡包, 1=模拟卡槽, 2=写入日志
     var searchKeyword by remember { mutableStateOf("") }
     var editingHistoryItem by remember { mutableStateOf<ReadHistoryEntity?>(null) }
     var showAddCategoryDialog by remember { mutableStateOf(false) }
     var showRulebookDialog by remember { mutableStateOf(false) }
     var exportedReportDialogText by remember { mutableStateOf<String?>(null) }
     var showAddManualSlotDialog by remember { mutableStateOf(false) }
+
+    // 记录每个动态分类分组的展开/收起状态（默认展开）
+    val collapsedGroups = remember { mutableStateMapOf<String, Boolean>() }
+
+    // 当选中的分类被清空卡片后自动回退到 ALL
+    LaunchedEffect(dynamicCategories, uiState.selectedCategoryFilter) {
+        if (uiState.selectedCategoryFilter != "ALL" &&
+            dynamicCategories.none { it.categoryCode == uiState.selectedCategoryFilter }
+        ) {
+            viewModel.selectCategoryFilter("ALL")
+        }
+    }
 
     val searchedItems = remember(filteredHistory, searchKeyword) {
         if (searchKeyword.isBlank()) filteredHistory
@@ -57,8 +78,16 @@ fun WalletCategoriesScreen(
         }
     }
 
+    val groupedDynamicCards = remember(searchedItems, dynamicCategories) {
+        val orderMap = dynamicCategories.mapIndexed { index, c -> c.categoryCode to index }.toMap()
+        searchedItems
+            .groupBy { it.categoryCode }
+            .entries
+            .sortedBy { orderMap[it.key] ?: 999 }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
-        // 顶部分段切换 + 标准规范入口
+        // 顶部分段切换（使用 NEW-UI SegmentedTabs 支持液态玻璃回弹滑块）+ 6 层分类规范入口
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -66,18 +95,16 @@ fun WalletCategoriesScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.weight(1f)) {
-                listOf("分类卡包 (${allReadHistory.size})", "模拟卡槽 (${slots.size})", "写入日志 (${writeHistory.size})")
-                    .forEachIndexed { idx, label ->
-                        SegmentedButton(
-                            selected = subTabIndex == idx,
-                            onClick = { subTabIndex = idx },
-                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = 3)
-                        ) {
-                            Text(label, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-            }
+            SegmentedTabs(
+                labels = listOf(
+                    "动态卡包 (${allReadHistory.size})",
+                    "模拟卡槽 (${slots.size})",
+                    "写入日志 (${writeHistory.size})"
+                ),
+                selectedIndex = subTabIndex,
+                onSelected = { subTabIndex = it },
+                modifier = Modifier.weight(1f)
+            )
             IconButton(onClick = { showRulebookDialog = true }) {
                 Icon(Icons.AutoMirrored.Outlined.Rule, contentDescription = "6层分类规范")
             }
@@ -85,70 +112,66 @@ fun WalletCategoriesScreen(
 
         when (subTabIndex) {
             0 -> {
-                // 12 大分类筛选胶囊栏 + 自定义分类新增
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    FilterChip(
-                        selected = uiState.selectedCategoryFilter == "ALL",
-                        onClick = { viewModel.selectCategoryFilter("ALL") },
-                        label = { Text("全部 (${allReadHistory.size})") }
-                    )
-                    categories.forEach { cat ->
-                        val count = allReadHistory.count { it.categoryCode == cat.categoryCode }
-                        FilterChip(
-                            selected = uiState.selectedCategoryFilter == cat.categoryCode,
-                            onClick = { viewModel.selectCategoryFilter(cat.categoryCode) },
-                            label = {
-                                Text("${cat.displayNameZh}${if (count > 0) " ($count)" else ""}")
-                            },
-                            trailingIcon = if (!cat.isBuiltIn) {
-                                {
-                                    Icon(
-                                        Icons.Outlined.Close,
-                                        contentDescription = "删除自定义分类",
-                                        modifier = Modifier
-                                            .size(14.dp)
-                                            .clickable { viewModel.deleteCustomCategory(cat.categoryCode) }
-                                    )
-                                }
-                            } else null
-                        )
-                    }
-                    AssistChip(
-                        onClick = { showAddCategoryDialog = true },
-                        leadingIcon = { Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text("新建分类") }
-                    )
-                }
-
-                // 搜索框与批量导出工具条
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = searchKeyword,
-                        onValueChange = { searchKeyword = it },
-                        placeholder = { Text("搜索卡号 UID / 备注 / 型号...", fontSize = 13.sp) },
-                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    FilledTonalIconButton(onClick = {
-                        scope.launch {
-                            exportedReportDialogText = viewModel.exportReadHistory(HistoryExportFormat.CSV)
+                // 仅在已有实际读卡记录时渲染动态分类胶囊栏（绝不展示任何 0 张卡的空分类）
+                if (dynamicCategories.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 14.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (dynamicCategories.size > 1) {
+                            FilterChip(
+                                selected = uiState.selectedCategoryFilter == "ALL",
+                                onClick = { viewModel.selectCategoryFilter("ALL") },
+                                label = { Text("全部已读 (${allReadHistory.size})") }
+                            )
                         }
-                    }) {
-                        Icon(Icons.Outlined.IosShare, contentDescription = "导出历史")
+                        dynamicCategories.forEach { cat ->
+                            val count = allReadHistory.count { it.categoryCode == cat.categoryCode }
+                            if (count > 0) {
+                                FilterChip(
+                                    selected = uiState.selectedCategoryFilter == cat.categoryCode ||
+                                        (dynamicCategories.size == 1 && uiState.selectedCategoryFilter == "ALL"),
+                                    onClick = {
+                                        if (uiState.selectedCategoryFilter == cat.categoryCode) {
+                                            viewModel.selectCategoryFilter("ALL")
+                                        } else {
+                                            viewModel.selectCategoryFilter(cat.categoryCode)
+                                        }
+                                    },
+                                    label = { Text("${cat.displayNameZh} ($count)") }
+                                )
+                            }
+                        }
+                    }
+
+                    // 搜索框与导出工具栏
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = searchKeyword,
+                            onValueChange = { searchKeyword = it },
+                            placeholder = { Text("搜索卡号 UID / 备注 / 型号...", fontSize = 13.sp) },
+                            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilledTonalIconButton(onClick = {
+                            scope.launch {
+                                exportedReportDialogText = viewModel.exportReadHistory(HistoryExportFormat.CSV)
+                            }
+                        }) {
+                            Icon(Icons.Outlined.IosShare, contentDescription = "导出历史")
+                        }
                     }
                 }
 
@@ -157,9 +180,38 @@ fun WalletCategoriesScreen(
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    if (searchedItems.isEmpty()) {
+                    if (allReadHistory.isEmpty()) {
                         item {
-                            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                            ZeroCard(modifier = Modifier.fillMaxWidth()) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(28.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.AccountBalanceWallet,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(42.dp),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        "卡包目前为空 · 不预建任何空白分类",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        "将任意卡片贴近手机背面读取后，系统才会按实际卡片协议自动生成对应的卡品分组（例如刷 10 张银行卡，即自动生成唯一的「银行卡 (10)」分组）。",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    } else if (searchedItems.isEmpty()) {
+                        item {
+                            ZeroCard(modifier = Modifier.fillMaxWidth()) {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -167,54 +219,103 @@ fun WalletCategoriesScreen(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Icon(Icons.Outlined.AccountBalanceWallet, contentDescription = null, modifier = Modifier.size(36.dp), tint = MaterialTheme.colorScheme.outline)
-                                    Text("当前分类暂无归档卡片", style = MaterialTheme.typography.titleSmall)
-                                    Text("贴近手机背面读取任意卡片后，系统将按 6 层标准决策树自动归入对应卡品分类。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(34.dp), tint = MaterialTheme.colorScheme.outline)
+                                    Text("未找到匹配的已存卡片", style = MaterialTheme.typography.titleSmall)
                                 }
                             }
                         }
                     } else {
-                        items(searchedItems, key = { it.id }) { item ->
-                            SkeuomorphicNfcCard(
-                                title = item.remark.ifBlank { item.cardTypeZh },
-                                uidFormatted = item.uidHex,
-                                categoryCode = item.categoryCode,
-                                subtitle = "${item.cardTypeZh} · 归档时间 ${formatShortTime(item.timestampMs)}",
-                                extraBadgeRight = "#${item.id}",
-                                onClick = {
-                                    viewModel.viewReadHistoryReport(item)
-                                    onJumpToDashboardDetail()
-                                },
-                                footerActions = {
-                                    FilledTonalButton(
+                        groupedDynamicCards.forEach { (catCode, cardsInGroup) ->
+                            val catName = dynamicCategories.firstOrNull { it.categoryCode == catCode }?.displayNameZh
+                                ?: CardProductClassifier.categoryNameOf(catCode)
+                            val visual = resolveCategoryVisualStyle(catCode)
+                            val isCollapsed = collapsedGroups[catCode] == true
+
+                            item(key = "group_header_$catCode") {
+                                ZeroCard(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { collapsedGroups[catCode] = !isCollapsed }
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = visual.icon,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = catName,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = "共归档 ${cardsInGroup.size} 张实测卡片 · 点击${if (isCollapsed) "展开" else "折叠"}该组",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        StatusPillBadge(text = "${cardsInGroup.size} 张", active = true)
+                                        Icon(
+                                            imageVector = if (isCollapsed) Icons.Outlined.KeyboardArrowDown else Icons.Outlined.KeyboardArrowUp,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (!isCollapsed) {
+                                items(cardsInGroup, key = { it.id }) { item ->
+                                    SkeuomorphicNfcCard(
+                                        title = item.remark.ifBlank { item.cardTypeZh },
+                                        uidFormatted = item.uidHex,
+                                        categoryCode = item.categoryCode,
+                                        subtitle = "${item.cardTypeZh} · 归档于 ${formatShortTime(item.timestampMs)}",
+                                        extraBadgeRight = "#${item.id}",
                                         onClick = {
                                             viewModel.viewReadHistoryReport(item)
                                             onJumpToDashboardDetail()
                                         },
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
-                                    ) {
-                                        Text("查看详情", fontSize = 12.sp)
-                                    }
-                                    FilledTonalButton(
-                                        onClick = {
-                                            viewModel.saveEmulationCardSlot(
-                                                slotName = item.remark.ifBlank { item.cardTypeZh.take(10) },
-                                                uidHex = item.uidHex
-                                            )
-                                        },
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
-                                    ) {
-                                        Text("加入模拟槽", fontSize = 12.sp)
-                                    }
-                                    Spacer(Modifier.weight(1f))
-                                    IconButton(onClick = { editingHistoryItem = item }, modifier = Modifier.size(28.dp)) {
-                                        Icon(Icons.Outlined.Edit, contentDescription = "编辑分类与备注", tint = Color.White)
-                                    }
-                                    IconButton(onClick = { viewModel.deleteReadHistoryItem(item.id) }, modifier = Modifier.size(28.dp)) {
-                                        Icon(Icons.Outlined.Delete, contentDescription = "删除", tint = Color.White.copy(alpha = 0.85f))
-                                    }
+                                        footerActions = {
+                                            FilledTonalButton(
+                                                onClick = {
+                                                    viewModel.viewReadHistoryReport(item)
+                                                    onJumpToDashboardDetail()
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                                            ) {
+                                                Text("查看详情", fontSize = 12.sp)
+                                            }
+                                            FilledTonalButton(
+                                                onClick = {
+                                                    viewModel.saveEmulationCardSlot(
+                                                        slotName = item.remark.ifBlank { item.cardTypeZh.take(10) },
+                                                        uidHex = item.uidHex
+                                                    )
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                                            ) {
+                                                Text("加入模拟槽", fontSize = 12.sp)
+                                            }
+                                            Spacer(Modifier.weight(1f))
+                                            IconButton(onClick = { editingHistoryItem = item }, modifier = Modifier.size(28.dp)) {
+                                                Icon(Icons.Outlined.Edit, contentDescription = "编辑分类与备注", tint = Color.White)
+                                            }
+                                            IconButton(onClick = { viewModel.deleteReadHistoryItem(item.id) }, modifier = Modifier.size(28.dp)) {
+                                                Icon(Icons.Outlined.Delete, contentDescription = "删除", tint = Color.White.copy(alpha = 0.85f))
+                                            }
+                                        }
+                                    )
                                 }
-                            )
+                            }
                         }
                     }
                 }
@@ -228,9 +329,9 @@ fun WalletCategoriesScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     item {
-                        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                        ZeroCard(modifier = Modifier.fillMaxWidth()) {
                             Row(
-                                modifier = Modifier.padding(12.dp),
+                                modifier = Modifier.padding(14.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
@@ -295,16 +396,18 @@ fun WalletCategoriesScreen(
                 ) {
                     if (writeHistory.isEmpty()) {
                         item {
-                            Text(
-                                "暂无写卡记录",
-                                modifier = Modifier.padding(24.dp),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            ZeroCard(modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    "暂无写卡记录",
+                                    modifier = Modifier.padding(24.dp),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     } else {
                         items(writeHistory, key = { it.id }) { wh ->
-                            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                            ZeroCard(modifier = Modifier.fillMaxWidth()) {
                                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(wh.operationTypeZh, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -330,13 +433,13 @@ fun WalletCategoriesScreen(
         }
     }
 
-    // 编辑历史备注与分类改派弹窗
+    // 编辑历史备注与分类改派弹窗（支持改派到任意标准分类或新建专属分类）
     editingHistoryItem?.let { target ->
         var remark by remember(target.id) { mutableStateOf(target.remark) }
         var selectedCat by remember(target.id) { mutableStateOf(target.categoryCode) }
         AlertDialog(
             onDismissRequest = { editingHistoryItem = null },
-            title = { Text("编辑备注与卡品分类") },
+            title = { Text("编辑卡片备注与所属分组") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
@@ -346,12 +449,19 @@ fun WalletCategoriesScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Text("改派所属分类：", style = MaterialTheme.typography.labelMedium)
-                    Column(
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("调整所属分组：", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { showAddCategoryDialog = true }) {
+                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(2.dp))
+                            Text("自定义分组", fontSize = 12.sp)
+                        }
+                    }
+                    LazyColumn(
                         modifier = Modifier.heightIn(max = 220.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        categories.take(8).forEach { cat ->
+                        items(assignableCatalog, key = { it.categoryCode }) { cat ->
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
@@ -378,26 +488,26 @@ fun WalletCategoriesScreen(
         )
     }
 
-    // 新建自定义卡品分类弹窗
+    // 新建自定义分组名称（仅当有卡片实际归入该分组时才会在卡包外层展示）
     if (showAddCategoryDialog) {
         var code by remember { mutableStateOf("") }
         var nameZh by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showAddCategoryDialog = false },
-            title = { Text("新增自定义卡品分类") },
+            title = { Text("新增自定义卡片分组") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = nameZh,
                         onValueChange = { nameZh = it },
-                        label = { Text("分类中文名称（如：园区饭卡 / 考勤贴）") },
+                        label = { Text("分组中文名称（如：公司考勤卡）") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = code,
                         onValueChange = { code = it },
-                        label = { Text("分类英文代号（选填，留空自动生成）") },
+                        label = { Text("英文代号（选填，留空自动生成）") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -409,7 +519,7 @@ fun WalletCategoriesScreen(
                         viewModel.createOrUpdateCustomCategory(code, nameZh)
                         showAddCategoryDialog = false
                     }
-                }) { Text("创建") }
+                }) { Text("保存分组") }
             },
             dismissButton = {
                 TextButton(onClick = { showAddCategoryDialog = false }) { Text("取消") }

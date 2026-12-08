@@ -24,8 +24,17 @@ import cn.nfctoolbox.protocol.Ntag424SdmVerifyResult
 import cn.nfctoolbox.root.CardEmulationHceService
 import cn.nfctoolbox.root.EmulationActiveTier
 import cn.nfctoolbox.root.ExternalRfFieldReceiver
+import cn.nfctoolbox.root.NearbyWifiItem
 import cn.nfctoolbox.root.NfcQuickAppWidget
+import cn.nfctoolbox.root.ProcessSuShellRunner
 import cn.nfctoolbox.root.RfFieldEvent
+import cn.nfctoolbox.root.RootWifiCredentialReader
+import cn.nfctoolbox.root.SavedWifiCredential
+import com.zeroui.kit.theme.GlassMode
+import com.zeroui.kit.theme.ListDensity
+import com.zeroui.kit.theme.PaletteStyle
+import com.zeroui.kit.theme.TopBarStyle
+import com.zeroui.kit.theme.UiStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
@@ -153,7 +162,12 @@ data class ToolboxUiState(
     val pixlCurrentDir: String = "E:/",
     val pixlFolderEntries: List<PixlVfsEntry> = emptyList(),
     val cardHistoryKeys: Map<String, CardHistoryKeyRecord> = emptyMap(),
-    val latestBackupPreview: BackupManifestPreview? = null
+    val latestBackupPreview: BackupManifestPreview? = null,
+    // Root 本机 Wi-Fi + 周围热点扫描状态
+    val savedWifiCredentials: List<SavedWifiCredential> = emptyList(),
+    val nearbyWifiNetworks: List<NearbyWifiItem> = emptyList(),
+    val wifiScanStatusZh: String = "点击「刷新扫描」读取周围热点与本机已保存 Wi-Fi 密码",
+    val wifiScanning: Boolean = false
 )
 
 /**
@@ -193,10 +207,33 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
     @Volatile
     private var latestTagRef: TagHandle? = null
 
-    // 标准化 6 层卡品自动分类规范表 + Room 持久化全表响应式数据流
+    // 标准化 6 层卡品自动分类规范表 + 动态按实际已读卡片生成的分类列表（绝不预建空分类！）
     val standardClassificationRulebook: List<CardClassificationRuleSpec> = CardProductClassifier.STANDARD_RULEBOOK
-    val cardCategories = c.historyAndTemplateRepo.categoriesFlow.stateIn(viewModelScope, SharingStarted.Lazily, CardProductClassifier.BUILT_IN_CATEGORIES)
     val readHistory = c.historyAndTemplateRepo.readHistoryFlow.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+    private val customSavedCategories = c.historyAndTemplateRepo.categoriesFlow.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+    val cardCategories: StateFlow<List<CardCategoryEntity>> = combine(readHistory, customSavedCategories) { items, customCats ->
+        val customByCode = customCats.associateBy { it.categoryCode }
+        val builtInByCode = CardProductClassifier.BUILT_IN_CATEGORIES.associateBy { it.categoryCode }
+        val activeCodes = items.map { it.categoryCode }.distinct()
+        activeCodes.mapIndexed { idx, code ->
+            customByCode[code]
+                ?: builtInByCode[code]
+                ?: CardCategoryEntity(
+                    categoryCode = code,
+                    displayNameZh = CardProductClassifier.categoryNameOf(code),
+                    iconKey = "nfc",
+                    sortOrder = 200 + idx,
+                    isBuiltIn = false
+                )
+        }.sortedBy { it.sortOrder }
+    }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+    // 所有可选目标分类目录（仅在用户主动手动修改某张已读卡片的分类归属时供下拉选择）
+    val allAssignableCategoryCatalog: StateFlow<List<CardCategoryEntity>> = customSavedCategories.map { custom ->
+        val merged = linkedMapOf<String, CardCategoryEntity>()
+        CardProductClassifier.BUILT_IN_CATEGORIES.forEach { merged[it.categoryCode] = it }
+        custom.filter { !it.isBuiltIn }.forEach { merged[it.categoryCode] = it }
+        merged.values.sortedBy { it.sortOrder }
+    }.stateIn(viewModelScope, SharingStarted.Lazily, CardProductClassifier.BUILT_IN_CATEGORIES)
     val filteredReadHistory = combine(readHistory, _uiState.map { it.selectedCategoryFilter }.distinctUntilChanged()) { items, cat ->
         if (cat.isBlank() || cat == "ALL") items else items.filter { it.categoryCode == cat }
     }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
@@ -268,6 +305,26 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
                     c.historyAndTemplateRepo.recordTagRead(report, overrideCategoryCode = classEv.categoryCode)
                     val multiAssessment = c.loadGovernor.assessMultiSectorEmulation(report)
                     val decodedAlipay = AlipayTouchAndRingEngine.inspectExistingAlipayRing(report.ndefRecords)
+
+                    // 若读取到的卡片包含本机自动化工作流 nfctoolbox://task/{id}，即使 App 在前台也自动触发对应动作链！
+                    val taskUri = report.ndefRecords.firstNotNullOfOrNull { rec ->
+                        when (rec) {
+                            is NdefRecordModel.CustomLocationUri -> rec.uri.takeIf { it.startsWith("nfctoolbox://task", true) }
+                            is NdefRecordModel.Url -> rec.url.takeIf { it.startsWith("nfctoolbox://task", true) }
+                            is NdefRecordModel.SmartPoster -> rec.uri.takeIf { it.startsWith("nfctoolbox://task", true) }
+                            else -> null
+                        }
+                    }
+                    val autoTaskHint = if (taskUri != null) {
+                        val wfId = android.net.Uri.parse(taskUri).let { u ->
+                            u.lastPathSegment?.takeIf { it.isNotBlank() } ?: u.getQueryParameter("id")
+                        }
+                        if (!wfId.isNullOrBlank()) {
+                            executeSavedWorkflowIfTriggered(c.app, wfId)
+                            " · ⚡ 已自动触发场景「$wfId」"
+                        } else ""
+                    } else ""
+
                     _uiState.update {
                         it.copy(
                             busy = false,
@@ -278,7 +335,8 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
                             latestClassificationEvidence = classEv,
                             latestDecodedAlipayRing = decodedAlipay,
                             statusBannerZh = "读取完成 [${classEv.categoryNameZh}]：${report.cardModelDetailZh} (${report.uidColonHex})" +
-                                (report.transitCardInfo?.let { " · ⚠️ 交通卡严禁修改" } ?: " · 可点击「实时模拟」或「复制」")
+                                autoTaskHint +
+                                (report.transitCardInfo?.let { " · ⚠️ 交通卡严禁修改" } ?: "")
                         )
                     }
                 }
@@ -2418,6 +2476,180 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
             }.onFailure { e ->
                 _uiState.update { it.copy(busy = false, statusBannerZh = "JSON 恢复失败：${e.message}") }
             }
+        }
+    }
+
+    // ========================================================================
+    // NEW-UI (ZeroTheme) 外观个性化设置方法
+    // ========================================================================
+
+    fun setAppThemeMode(mode: ThemeMode) {
+        updateThemeMode(mode)
+    }
+
+    fun setZeroUiStyle(style: UiStyle) {
+        viewModelScope.launch { c.preferences.setUiStyle(style) }
+    }
+
+    fun setZeroGlassMode(mode: GlassMode) {
+        viewModelScope.launch { c.preferences.setGlassMode(mode) }
+    }
+
+    fun setZeroGlassIntensity(percent: Int) {
+        viewModelScope.launch { c.preferences.setGlassIntensity(percent) }
+    }
+
+    fun setZeroGlassPrimaryMix(mix: Float) {
+        viewModelScope.launch { c.preferences.setGlassPrimaryMix(mix) }
+    }
+
+    fun setZeroDynamicMonet(enabled: Boolean) {
+        viewModelScope.launch { c.preferences.setDynamicMonet(enabled) }
+    }
+
+    fun setZeroSeedColor(argb: Int) {
+        viewModelScope.launch { c.preferences.setSeedColor(argb) }
+    }
+
+    fun setZeroPaletteStyle(style: PaletteStyle) {
+        viewModelScope.launch { c.preferences.setPaletteStyle(style) }
+    }
+
+    fun setZeroGlobalDye(enabled: Boolean) {
+        viewModelScope.launch { c.preferences.setGlobalDye(enabled) }
+    }
+
+    fun setZeroPureBlack(enabled: Boolean) {
+        viewModelScope.launch { c.preferences.setPureBlack(enabled) }
+    }
+
+    fun setZeroUiScale(scalePercent: Int) {
+        viewModelScope.launch { c.preferences.setUiScale(scalePercent) }
+    }
+
+    fun setZeroListDensity(density: ListDensity) {
+        viewModelScope.launch { c.preferences.setListDensity(density) }
+    }
+
+    fun setZeroTopBarStyle(style: TopBarStyle) {
+        viewModelScope.launch { c.preferences.setTopBarStyle(style) }
+    }
+
+    fun setZeroTopBarBlur(enabled: Boolean) {
+        viewModelScope.launch { c.preferences.setTopBarBlur(enabled) }
+    }
+
+    fun setZeroSmoothCorners(enabled: Boolean) {
+        viewModelScope.launch { c.preferences.setSmoothCorners(enabled) }
+    }
+
+    fun setBottomNavLayout(layout: BottomNavLayout) {
+        viewModelScope.launch { c.preferences.setBottomNavLayout(layout) }
+    }
+
+    fun setVibrateOnTag(enabled: Boolean) {
+        viewModelScope.launch { c.preferences.setVibrateOnTagDetected(enabled) }
+    }
+
+    fun setAutoVerifyWrite(enabled: Boolean) {
+        viewModelScope.launch { c.preferences.setAutoVerifyWrite(enabled) }
+    }
+
+    fun resetZeroAppearanceDefaults() {
+        viewModelScope.launch { c.preferences.resetAppearanceDefaults() }
+    }
+
+    // ========================================================================
+    // Root 本机 Wi-Fi 凭据提取（通用两轮 + 兜底脚本两轮）+ 周围热点扫描 + 一键写入 NFC
+    // ========================================================================
+
+    private val wifiShellRunner = ProcessSuShellRunner()
+
+    fun refreshLocalAndNearbyWifi(context: Context) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(wifiScanning = true, wifiScanStatusZh = "正在扫描周围 Wi-Fi 并读取本机已保存密码...") }
+
+            // 1. 读取用户在 App 内手动录入或覆盖过的密码记录（优先级高于系统原始记录，支持长按改密）
+            val userCachedList = runCatching {
+                lenientJson.decodeFromString<List<SavedWifiCredential>>(userSettings.value.customWifiCredentialsJson)
+            }.getOrDefault(emptyList())
+
+            // 2. Root 四级检测本机已保存密码（通用2次 + 兜底2次）
+            val rootSummary = RootWifiCredentialReader.readSavedWifiCredentials(wifiShellRunner)
+
+            // 3. 合并去重（用户手动覆盖的同名 SSID 密码优先）
+            val mergedMap = linkedMapOf<String, SavedWifiCredential>()
+            userCachedList.forEach { mergedMap[it.ssid] = it }
+            rootSummary.credentials.forEach { cred ->
+                if (cred.ssid !in mergedMap) mergedMap[cred.ssid] = cred
+            }
+
+            // 4. 扫描周围当前可见的 Wi-Fi 热点并自动标记已保存密码/已连接状态
+            val nearby = RootWifiCredentialReader.scanNearbyWifiNetworks(
+                context = context,
+                shellRunner = wifiShellRunner,
+                savedMap = mergedMap
+            )
+
+            _uiState.update {
+                it.copy(
+                    wifiScanning = false,
+                    savedWifiCredentials = mergedMap.values.toList(),
+                    nearbyWifiNetworks = nearby,
+                    wifiScanStatusZh = "${rootSummary.channelUsedZh} · 当前范围内发现 ${nearby.size} 个热点"
+                )
+            }
+        }
+    }
+
+    fun saveAndPrepareWifiTagWrite(
+        context: Context,
+        ssid: String,
+        password: String,
+        authType: WifiAuthType = if (password.isBlank()) WifiAuthType.OPEN else WifiAuthType.WPA2_PSK,
+        isHidden: Boolean = false,
+        persistToUserCache: Boolean = true
+    ) {
+        val cleanSsid = ssid.trim()
+        if (cleanSsid.isEmpty()) {
+            _uiState.update { it.copy(statusBannerZh = "Wi-Fi 名称 (SSID) 不能为空") }
+            return
+        }
+        val enc = if (authType == WifiAuthType.OPEN) WifiEncryptionType.NONE else WifiEncryptionType.AES
+        val cred = SavedWifiCredential(
+            ssid = cleanSsid,
+            password = password,
+            authType = authType,
+            encryptionType = enc,
+            isHidden = isHidden,
+            sourceZh = "手动设置/更新"
+        )
+        viewModelScope.launch {
+            if (persistToUserCache) {
+                c.preferences.upsertUserWifiCredential(cred)
+            }
+            prepareWriteRecords(
+                listOf(
+                    NdefRecordModel.WifiNetwork(
+                        ssid = cleanSsid,
+                        password = password,
+                        authType = authType,
+                        encryptionType = enc,
+                        isHidden = isHidden
+                    )
+                )
+            )
+            _uiState.update {
+                it.copy(statusBannerZh = "已生成「$cleanSsid」一碰连 Wi-Fi 配置（标准 WPS 协议，任何安卓手机无需装本软件贴卡即连），请贴空白 NFC 标签写入！")
+            }
+            refreshLocalAndNearbyWifi(context)
+        }
+    }
+
+    fun deleteUserSavedWifi(context: Context, ssid: String) {
+        viewModelScope.launch {
+            c.preferences.deleteUserWifiCredential(ssid)
+            refreshLocalAndNearbyWifi(context)
         }
     }
 

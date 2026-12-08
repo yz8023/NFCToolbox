@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -38,9 +39,12 @@ import cn.nfctoolbox.presentation.ActiveTagMode
 import cn.nfctoolbox.root.EmulationActiveTier
 import cn.nfctoolbox.root.RfFieldEvent
 import com.google.zxing.BarcodeFormat
+import com.zeroui.kit.components.Card as ZeroCard
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+
+val MonoFontFamily: FontFamily = FontFamily.Monospace
 
 private val uiTimeFmt = DateTimeFormatter.ofPattern("MM-dd HH:mm").withZone(ZoneId.systemDefault())
 
@@ -78,27 +82,20 @@ fun LiveRfStatusBanner(
     onTriggerExternalPoll: () -> Unit
 ) {
     val isSpecialArmed = activeMode != ActiveTagMode.READ_INSPECT
-    val containerColor = when {
-        busy -> MaterialTheme.colorScheme.tertiaryContainer
-        isSpecialArmed -> MaterialTheme.colorScheme.secondaryContainer
-        emulationTier != EmulationActiveTier.NONE -> MaterialTheme.colorScheme.primaryContainer
-        else -> MaterialTheme.colorScheme.surfaceVariant
+    val accentColor = when {
+        busy -> MaterialTheme.colorScheme.tertiary
+        isSpecialArmed -> MaterialTheme.colorScheme.secondary
+        emulationTier != EmulationActiveTier.NONE -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.primary
     }
-    val contentColor = when {
-        busy -> MaterialTheme.colorScheme.onTertiaryContainer
-        isSpecialArmed -> MaterialTheme.colorScheme.onSecondaryContainer
-        emulationTier != EmulationActiveTier.NONE -> MaterialTheme.colorScheme.onPrimaryContainer
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
+    val textColor = MaterialTheme.colorScheme.onSurface
+    val subTextColor = MaterialTheme.colorScheme.onSurfaceVariant
 
-    Surface(
+    ZeroCard(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .animateContentSize(),
-        shape = RoundedCornerShape(16.dp),
-        color = containerColor,
-        tonalElevation = 2.dp
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .animateContentSize()
     ) {
         Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
             Row(
@@ -109,13 +106,13 @@ fun LiveRfStatusBanner(
                     CircularProgressIndicator(
                         modifier = Modifier.size(18.dp),
                         strokeWidth = 2.2.dp,
-                        color = contentColor
+                        color = accentColor
                     )
                 } else {
                     Icon(
                         imageVector = if (extStatus.connected) Icons.Outlined.Usb else Icons.Outlined.Sensors,
                         contentDescription = null,
-                        tint = contentColor,
+                        tint = accentColor,
                         modifier = Modifier.size(19.dp)
                     )
                 }
@@ -123,7 +120,7 @@ fun LiveRfStatusBanner(
                     text = activeModeLabelZh(activeMode),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
-                    color = contentColor
+                    color = textColor
                 )
                 Spacer(Modifier.weight(1f))
 
@@ -146,7 +143,7 @@ fun LiveRfStatusBanner(
             Text(
                 text = statusBannerZh,
                 style = MaterialTheme.typography.bodySmall,
-                color = contentColor,
+                color = subTextColor,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis
             )

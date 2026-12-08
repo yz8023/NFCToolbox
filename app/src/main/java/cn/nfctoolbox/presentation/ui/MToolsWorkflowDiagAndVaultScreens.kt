@@ -548,11 +548,19 @@ fun AutomationWorkflowScreen(
                         Button(
                             onClick = {
                                 if (wfId.isNotBlank()) {
-                                    viewModel.saveTaskWorkflow(wfId.trim(), wfTitle.ifBlank { wfId }, draftSteps, enabled = true)
+                                    val cleanId = wfId.trim()
+                                    val cleanTitle = wfTitle.ifBlank { cleanId }
+                                    viewModel.saveTaskWorkflow(cleanId, cleanTitle, draftSteps, enabled = true)
+                                    viewModel.prepareWriteRecords(
+                                        listOf(
+                                            NdefRecordModel.CustomLocationUri("nfctoolbox://task/$cleanId", cleanTitle),
+                                            NdefRecordModel.AppLaunch("cn.nfctoolbox", "nfctoolbox://task/$cleanId", includeAar = true)
+                                        )
+                                    )
                                 }
                             },
                             modifier = Modifier.weight(1f)
-                        ) { Text("保存工作流") }
+                        ) { Text("保存并准备贴卡写入") }
                     }
 
                     draftSteps.forEachIndexed { i, st ->
@@ -577,7 +585,7 @@ fun AutomationWorkflowScreen(
                             viewModel.prepareWriteRecords(
                                 listOf(
                                     NdefRecordModel.CustomLocationUri("nfctoolbox://task/${wf.workflowId}", wf.title),
-                                    NdefRecordModel.AppLaunch("cn.nfctoolbox", includeAar = true)
+                                    NdefRecordModel.AppLaunch("cn.nfctoolbox", "nfctoolbox://task/${wf.workflowId}", includeAar = true)
                                 )
                             )
                         }) { Text("写入 NFC 贴纸") }

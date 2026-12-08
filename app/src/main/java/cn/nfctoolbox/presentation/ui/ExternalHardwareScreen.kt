@@ -40,7 +40,7 @@ fun ExternalHardwareAndSystemScreen(
                 .padding(horizontal = 14.dp, vertical = 6.dp)
         ) {
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                listOf("外设连接·卡槽", "Pixl·机组·算密", "系统·备份·设置").forEachIndexed { idx, label ->
+                listOf("外设连接·卡槽", "Pixl·机组·算密", "专业专题索引").forEachIndexed { idx, label ->
                     SegmentedButton(
                         selected = subTab == idx,
                         onClick = { subTab = idx },

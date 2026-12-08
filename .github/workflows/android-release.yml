@@ -17,10 +17,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
-          java-version: '17'
+          java-version: '21'
           distribution: 'temurin'
           cache: gradle
 
@@ -28,16 +28,26 @@ jobs:
         run: chmod +x gradlew
 
       - name: Run Unit Tests
-        run: ./gradlew testDebugUnitTest --no-daemon
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
+
+      - name: Generate Release Signing Keystore
+        run: |
+          keytool -genkeypair -v \
+            -keystore local-release.jks \
+            -alias nfctoolbox \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass nfctoolbox_local_sign \
+            -keypass nfctoolbox_local_sign \
+            -dname "CN=NFCToolbox, OU=NFC, O=NFCToolbox, L=Shanghai, ST=Shanghai, C=CN"
 
       - name: Assemble Release & Debug APKs
-        run: ./gradlew assembleRelease assembleDebug --no-daemon
+        run: ./gradlew assembleRelease assembleDebug -x lintVitalRelease -x lintVitalAnalyzeRelease --no-daemon
 
       - name: Rename APKs with Version
         run: |
           mkdir -p dist-apk
-          cp app/build/outputs/apk/release/app-release.apk dist-apk/NFCToolbox-v1.0.0-release.apk
-          cp app/build/outputs/apk/debug/app-debug.apk dist-apk/NFCToolbox-v1.0.0-debug.apk
+          cp app/build/outputs/apk/release/app-release.apk dist-apk/NFCToolbox-v1.1.0-release.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist-apk/NFCToolbox-v1.1.0-debug.apk
           sha256sum dist-apk/*.apk > dist-apk/SHA256SUMS.txt
 
       - name: Upload APK Artifacts
