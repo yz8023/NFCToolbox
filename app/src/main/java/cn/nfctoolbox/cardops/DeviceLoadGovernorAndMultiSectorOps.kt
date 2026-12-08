@@ -150,7 +150,7 @@ class DeviceLoadAndConcurrencyGovernor {
     ): List<String> = coroutineScope {
         val lines = rawContent.lines()
         if (lines.size < 500) {
-            return@coroutineScope DumpAndKeyCodec.parseKeyDictionaryText(rawContent)
+            return@coroutineScope DumpAndKeyCodec.parseBatchKeyFileContent(rawContent)
         }
         val cfg = _tuningConfig.value
         val effectiveThreads = if (cfg.autoThrottleOnHighLoad) {
@@ -162,10 +162,7 @@ class DeviceLoadAndConcurrencyGovernor {
 
         lines.chunked(chunkSize).map { chunk ->
             async(dispatcher) {
-                chunk.asSequence()
-                    .map { it.substringBefore('#').substringBefore("//").trim().uppercase() }
-                    .filter { HexUtils.isValidHex(it, 6) }
-                    .toSet()
+                DumpAndKeyCodec.parseBatchKeyFileContent(chunk.joinToString("\n"))
             }
         }.awaitAll()
             .flatten()

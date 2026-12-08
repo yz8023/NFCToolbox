@@ -167,7 +167,12 @@ data class ToolboxUiState(
     val savedWifiCredentials: List<SavedWifiCredential> = emptyList(),
     val nearbyWifiNetworks: List<NearbyWifiItem> = emptyList(),
     val wifiScanStatusZh: String = "点击「刷新扫描」读取周围热点与本机已保存 Wi-Fi 密码",
-    val wifiScanning: Boolean = false
+    val wifiScanning: Boolean = false,
+    // M1 双认证模式（撞密钥模式 vs 自定义已知密钥模式）与一键获取当前定位状态
+    val mifareAuthMode: MifareKeyAuthMode = MifareKeyAuthMode.KEY_COLLISION_DICT,
+    val customMifareKeyConfig: CustomMifareKeyConfig = CustomMifareKeyConfig(),
+    val latestDeviceLocation: DeviceLocationSnapshot? = null,
+    val locationFetching: Boolean = false
 )
 
 /**
@@ -294,8 +299,20 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
         activeTagJob = viewModelScope.launch(Dispatchers.IO) {
             _uiState.update { it.copy(busy = true) }
             val uidHex = tag.uid.toHexString()
-            val cardPriorityKeys = _uiState.value.cardHistoryKeys[uidHex]?.flattenedPriorityKeys().orEmpty()
-            val userKeys = (cardPriorityKeys + c.database.keyDictionaryDao().getAllKeysHex()).distinct()
+            val curState = _uiState.value
+            val customFlatKeys = DumpAndKeyCodec.flattenCustomKeys(curState.customMifareKeyConfig)
+            val cardPriorityKeys = curState.cardHistoryKeys[uidHex]?.flattenedPriorityKeys().orEmpty()
+            val vaultKeys = c.database.keyDictionaryDao().getAllKeysHex()
+            val userKeys = when (curState.mifareAuthMode) {
+                MifareKeyAuthMode.CUSTOM_KNOWN_KEY -> {
+                    if (curState.customMifareKeyConfig.fallbackToVaultOnMiss) {
+                        (customFlatKeys + cardPriorityKeys + vaultKeys).distinct()
+                    } else {
+                        customFlatKeys.ifEmpty { (cardPriorityKeys + vaultKeys).distinct() }
+                    }
+                }
+                MifareKeyAuthMode.KEY_COLLISION_DICT -> (cardPriorityKeys + customFlatKeys + vaultKeys).distinct()
+            }
             val alias = c.database.cardAliasDao().findByUid(uidHex)?.aliasName
 
             when (_uiState.value.activeMode) {
@@ -343,7 +360,12 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
 
                 ActiveTagMode.WRITE_SINGLE_NDEF -> {
                     val records = _uiState.value.pendingWriteRecords
-                    val res = c.ndefOpsEngine.writeRecordsWithVerification(tag, records, _uiState.value.verifyAfterWrite)
+                    val res = c.ndefOpsEngine.writeRecordsWithVerification(
+                        tag = tag,
+                        records = records,
+                        verifyAfterWrite = _uiState.value.verifyAfterWrite,
+                        userMifareCurrentKeyHex = userKeys.firstOrNull().orEmpty()
+                    )
                     res.onSuccess { v ->
                         c.historyAndTemplateRepo.recordTagWrite(v.targetUidHex, "单次写入", records, v.verifiedMatch)
                         _uiState.update { it.copy(busy = false, activeMode = ActiveTagMode.READ_INSPECT, statusBannerZh = v.messageZh) }
@@ -449,7 +471,9 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
                         tag = tag,
                         dictionaryKeysHex = userKeys,
                         selectedSectors = selectedSecs,
-                        rfAttemptCooldownMs = cooldown
+                        rfAttemptCooldownMs = cooldown,
+                        authMode = curState.mifareAuthMode,
+                        customKeyConfig = curState.customMifareKeyConfig
                     ).onSuccess { dump ->
                         val staticAudit = RollingCodeAuditor.auditSingleCardDump(dump)
                         val multiAssessment = _uiState.value.latestReport?.let { rep ->
@@ -473,7 +497,7 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
                                 cardHistoryKeys = if (cardKeyRec.sectorKeys.isNotEmpty()) {
                                     it.cardHistoryKeys + (dump.uidHex.uppercase() to cardKeyRec)
                                 } else it.cardHistoryKeys,
-                                statusBannerZh = "扇区转储成功：${dump.sectors.size} 扇区 (${staticAudit.riskLevel.labelZh})"
+                                statusBannerZh = "扇区转储成功 (${curState.mifareAuthMode.labelZh})：${dump.sectors.size} 扇区 (${staticAudit.riskLevel.labelZh})"
                             )
                         }
                     }.onFailure { e ->
@@ -492,7 +516,10 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
                             targetKeysHex = userKeys,
                             writeBlock0Uid = _uiState.value.writeDumpIncludeBlock0,
                             writeSectorTrailers = _uiState.value.writeDumpIncludeTrailers,
-                            selectedSectors = _uiState.value.selectedMifareSectors
+                            selectedSectors = _uiState.value.selectedMifareSectors,
+                            unrestrictedMode = _uiState.value.unrestrictedExpertMode,
+                            authMode = curState.mifareAuthMode,
+                            customKeyConfig = curState.customMifareKeyConfig
                         )
                         _uiState.update {
                             it.copy(busy = false, statusBannerZh = res.fold({ n -> "成功写入 $n 个数据块" }, { e -> "写 Dump 失败：${e.message}" }))
@@ -2651,6 +2678,165 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
             c.preferences.deleteUserWifiCredential(ssid)
             refreshLocalAndNearbyWifi(context)
         }
+    }
+
+    // ========================================================================
+    // M1 双认证模式（撞密钥模式 vs 自定义已知密钥模式）& 外部文件批量导入密钥
+    // ========================================================================
+
+    fun setMifareKeyAuthMode(mode: MifareKeyAuthMode) {
+        _uiState.update {
+            it.copy(
+                mifareAuthMode = mode,
+                statusBannerZh = "已切换 M1 认证模式：${mode.labelZh}"
+            )
+        }
+    }
+
+    fun updateCustomMifareKeyConfig(
+        defaultKeyAHex: String = _uiState.value.customMifareKeyConfig.defaultKeyAHex,
+        defaultKeyBHex: String = _uiState.value.customMifareKeyConfig.defaultKeyBHex,
+        perSectorRulesText: String = _uiState.value.customMifareKeyConfig.perSectorRulesText,
+        fallbackToVaultOnMiss: Boolean = _uiState.value.customMifareKeyConfig.fallbackToVaultOnMiss
+    ) {
+        val cfg = CustomMifareKeyConfig(
+            defaultKeyAHex = defaultKeyAHex.trim().uppercase(),
+            defaultKeyBHex = defaultKeyBHex.trim().uppercase(),
+            perSectorRulesText = perSectorRulesText,
+            fallbackToVaultOnMiss = fallbackToVaultOnMiss
+        )
+        _uiState.update { it.copy(customMifareKeyConfig = cfg) }
+    }
+
+    /** 将用户在「自定义密钥模式」中手动输入的有效 12 位密钥一键归档入本地密钥库 */
+    fun saveCurrentCustomKeysToVault(groupName: String = "手动自定义密钥") {
+        val keys = DumpAndKeyCodec.flattenCustomKeys(_uiState.value.customMifareKeyConfig)
+        if (keys.isEmpty()) {
+            _uiState.update { it.copy(statusBannerZh = "请先输入至少一条有效的 12 位十六进制自定义密钥") }
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            c.database.keyDictionaryDao().insertAll(keys.map { KeyDictionaryEntity(keyHex = it, groupName = groupName.ifBlank { "手动自定义密钥" }) })
+            _uiState.update { it.copy(statusBannerZh = "已将 ${keys.size} 把手动自定义密钥保存至密钥本「$groupName」") }
+        }
+    }
+
+    /** 从系统文件选择器选中的 `.keys` / `.dic` / `.txt` / `.json` / `.nfc` / `.mct` 文件批量去重导入密钥 */
+    fun importMifareKeysFromFileContent(
+        rawFileContent: String,
+        fileDisplayName: String = "",
+        groupNameOverride: String = ""
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(busy = true, statusBannerZh = "正在多线程流式解析并去重文件密钥...") }
+            val uniqueKeys = c.loadGovernor.parseUserKeyStreamParallel(rawFileContent, c.app)
+            if (uniqueKeys.isEmpty()) {
+                _uiState.update {
+                    it.copy(
+                        busy = false,
+                        statusBannerZh = "未在所选文件中识别到合法的 6 字节 (12位Hex) 密钥，请检查文件格式"
+                    )
+                }
+                return@launch
+            }
+            val group = groupNameOverride.trim().ifBlank {
+                fileDisplayName.substringBeforeLast('.').take(24).ifBlank { "文件批量导入" }
+            }
+            c.database.keyDictionaryDao().insertAll(uniqueKeys.map { KeyDictionaryEntity(keyHex = it, groupName = group) })
+            _uiState.update {
+                it.copy(
+                    busy = false,
+                    statusBannerZh = "文件批量导入完成：已从「${fileDisplayName.ifBlank { "外部文件" }}」去重入库 ${uniqueKeys.size} 把密钥至分组「$group」"
+                )
+            }
+        }
+    }
+
+    // ========================================================================
+    // 一键获取手机当前 GPS / 网络融合定位并直接装填待写 NFC 位置标签
+    // ========================================================================
+
+    fun fetchCurrentDeviceLocation(
+        context: Context,
+        autoPrepareTagMode: CurrentLocationWriteKind? = null,
+        customPlaceLabel: String = "",
+        mapVendor: MapVendor = MapVendor.AMAP,
+        onFetched: ((DeviceLocationSnapshot) -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    locationFetching = true,
+                    statusBannerZh = "正在定位当前设备经纬度坐标..."
+                )
+            }
+            DeviceLocationFetcher.fetchCurrentLocation(context).onSuccess { snap ->
+                val finalLabel = customPlaceLabel.trim()
+                    .ifBlank { snap.resolvedPlaceLabel }
+                    .ifBlank { "当前位置" }
+                onFetched?.invoke(snap)
+                if (autoPrepareTagMode != null) {
+                    val records: List<NdefRecordModel> = when (autoPrepareTagMode) {
+                        CurrentLocationWriteKind.STANDARD_GEO_POINT -> listOf(
+                            NdefRecordModel.GeoLocation(
+                                latitude = snap.formattedLat.toDouble(),
+                                longitude = snap.formattedLon.toDouble(),
+                                label = finalLabel
+                            )
+                        )
+                        CurrentLocationWriteKind.MAP_NAVIGATION_DEST -> buildList<NdefRecordModel> {
+                            add(
+                                NdefRecordModel.MapNavigation(
+                                    destinationName = finalLabel,
+                                    latitude = snap.formattedLat.toDouble(),
+                                    longitude = snap.formattedLon.toDouble(),
+                                    mapVendor = mapVendor
+                                )
+                            )
+                            if (mapVendor == MapVendor.AMAP) {
+                                add(NdefRecordModel.AppLaunch("com.autonavi.minimap", includeAar = true))
+                            }
+                        }
+                    }
+                    val budget = NdefCapacityEstimator.estimateBudget(records)
+                    val qrSvg = runCatching {
+                        QrBarcodeGenerator.generateQrSvg(QrBarcodeGenerator.ndefModelToQrPayload(records.first()))
+                    }.getOrNull()
+                    _uiState.update {
+                        it.copy(
+                            locationFetching = false,
+                            latestDeviceLocation = snap,
+                            activeMode = ActiveTagMode.WRITE_SINGLE_NDEF,
+                            pendingWriteRecords = records,
+                            pendingWriteBudget = budget,
+                            latestQrSvg = qrSvg,
+                            statusBannerZh = "已获取当前定位 (${snap.formattedLat}, ${snap.formattedLon} · $finalLabel) 并进入待写卡状态，请贴近 NFC 标签写入！"
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            locationFetching = false,
+                            latestDeviceLocation = snap,
+                            statusBannerZh = "定位成功：纬度 ${snap.formattedLat}, 经度 ${snap.formattedLon}" +
+                                (if (snap.resolvedPlaceLabel.isNotBlank()) " (${snap.resolvedPlaceLabel})" else "")
+                        )
+                    }
+                }
+            }.onFailure { e ->
+                _uiState.update {
+                    it.copy(
+                        locationFetching = false,
+                        statusBannerZh = "获取当前定位失败：${e.message}"
+                    )
+                }
+            }
+        }
+    }
+
+    enum class CurrentLocationWriteKind {
+        STANDARD_GEO_POINT,
+        MAP_NAVIGATION_DEST
     }
 
     class Factory(private val container: AppContainer) : ViewModelProvider.Factory {

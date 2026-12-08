@@ -379,6 +379,28 @@ data class KeyScanProgress(
     val messageZh: String = "空闲"
 )
 
+/** Mifare Classic 扇区认证模式：撞密钥模式（词库批量碰撞） vs 自定义密钥模式（已知特定密钥直验） */
+@Serializable
+enum class MifareKeyAuthMode(val labelZh: String, val descriptionZh: String) {
+    KEY_COLLISION_DICT(
+        labelZh = "撞密钥模式 (词库批量)",
+        descriptionZh = "使用已导入的密钥本批量碰撞各扇区 A/B 密钥（内置 MRU 命中优先缓存与射频冷却保护）"
+    ),
+    CUSTOM_KNOWN_KEY(
+        labelZh = "自定义密钥模式 (已知密钥)",
+        descriptionZh = "直接输入已知的全局 Key A / Key B 或逐扇区指定规则，跳过词库盲撞实现毫秒级极速读写"
+    )
+}
+
+/** 自定义已知密钥配置：支持全局默认 Key A / Key B 及逐扇区覆盖规则（如 0:A=...,B=... 或 1-3:A=...） */
+@Serializable
+data class CustomMifareKeyConfig(
+    val defaultKeyAHex: String = "",
+    val defaultKeyBHex: String = "",
+    val perSectorRulesText: String = "",
+    val fallbackToVaultOnMiss: Boolean = false
+)
+
 @Serializable
 enum class XiaomiDeviceType(val code: Byte, val labelZh: String) {
     TV(0x01, "小米电视 / 投影仪"),

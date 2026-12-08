@@ -4,8 +4,10 @@ import cn.nfctoolbox.core.Crc14443
 import cn.nfctoolbox.core.HexUtils
 import cn.nfctoolbox.core.HexUtils.hexToByteArray
 import cn.nfctoolbox.core.HexUtils.toHexString
+import cn.nfctoolbox.model.CustomMifareKeyConfig
 import cn.nfctoolbox.model.KeyScanProgress
 import cn.nfctoolbox.model.MifareCardDump
+import cn.nfctoolbox.model.MifareKeyAuthMode
 import cn.nfctoolbox.model.MifareSectorData
 import cn.nfctoolbox.nfc.MifareClassicPort
 import cn.nfctoolbox.nfc.TagHandle
@@ -22,15 +24,18 @@ class MifareClassicEngine {
     val scanProgress: StateFlow<KeyScanProgress> = _scanProgress
 
     /**
-     * B24 + 多扇区按需读取 + 温控射频节流升级版：
-     * 支持「全部扇区或用户勾选的任意多扇区 (`selectedSectors`)」、「命中密钥 MRU 缓存加速」、「射频负压冷却间隔 (`rfAttemptCooldownMs`)」与「协程取消」
+     * B24 + 多扇区按需读取 + 温控射频节流 + 双认证模式（撞密钥模式 vs 自定义已知密钥模式）升级版：
+     * - `MifareKeyAuthMode.KEY_COLLISION_DICT`：使用用户导入密钥本批量碰撞（MRU 最近命中缓存加速 + 射频冷却节流）；
+     * - `MifareKeyAuthMode.CUSTOM_KNOWN_KEY`：按用户指定的全局/逐扇区已知 Key A / Key B 直验，可选在未命中扇区回退密钥本。
      */
     suspend fun readFullDumpSuspend(
         tag: TagHandle,
         dictionaryKeysHex: List<String>,
         remark: String = "",
         selectedSectors: Set<Int>? = null,
-        rfAttemptCooldownMs: Long = 0L
+        rfAttemptCooldownMs: Long = 0L,
+        authMode: MifareKeyAuthMode = MifareKeyAuthMode.KEY_COLLISION_DICT,
+        customKeyConfig: CustomMifareKeyConfig = CustomMifareKeyConfig()
     ): Result<MifareCardDump> {
         return runCatching {
             val mc = tag.mifareClassic()
@@ -43,6 +48,15 @@ class MifareClassicEngine {
             val hitKeysMru = LinkedHashSet<String>() // 最近命中密钥优先尝试池
 
             mc.useConnected { port ->
+                val customMap = if (authMode == MifareKeyAuthMode.CUSTOM_KNOWN_KEY) {
+                    DumpAndKeyCodec.parseCustomSectorKeyMap(customKeyConfig, port.sectorCount)
+                } else emptyMap()
+                if (authMode == MifareKeyAuthMode.CUSTOM_KNOWN_KEY && customMap.isEmpty() &&
+                    (!customKeyConfig.fallbackToVaultOnMiss || baseKeys.isEmpty())
+                ) {
+                    error("当前处于「自定义密钥模式」，请先输入已知的 12 位 Hex 密钥（或切换至「撞密钥模式」使用已导入的密钥本）")
+                }
+
                 val sectors = mutableListOf<MifareSectorData>()
                 var matchedCount = 0
 
@@ -55,35 +69,66 @@ class MifareClassicEngine {
                         continue
                     }
 
-                    val orderedCandidates = (hitKeysMru + baseKeys).distinct()
-                    _scanProgress.value = KeyScanProgress(
-                        running = true,
-                        currentSector = s,
-                        totalSectors = port.sectorCount,
-                        triedKeyCount = 0,
-                        totalKeyCount = orderedCandidates.size,
-                        matchedSectorsCount = matchedCount,
-                        messageZh = "正在认证扇区 $s / ${port.sectorCount - 1}..."
-                    )
-
                     var keyA: String? = null
                     var keyB: String? = null
-                    orderedCandidates.forEachIndexed { idx, kHex ->
-                        currentCoroutineContext().ensureActive()
-                        if (rfAttemptCooldownMs > 0L) {
-                            kotlinx.coroutines.delay(rfAttemptCooldownMs)
+
+                    if (authMode == MifareKeyAuthMode.CUSTOM_KNOWN_KEY) {
+                        val (candA, candB) = customMap[s] ?: (emptyList<String>() to emptyList<String>())
+                        val fallbackPool = if (customKeyConfig.fallbackToVaultOnMiss) (hitKeysMru + baseKeys).distinct() else emptyList()
+                        val effectiveA = (candA + fallbackPool).distinct()
+                        val effectiveB = (candB + fallbackPool).distinct()
+                        _scanProgress.value = KeyScanProgress(
+                            running = true,
+                            currentSector = s,
+                            totalSectors = port.sectorCount,
+                            triedKeyCount = 0,
+                            totalKeyCount = maxOf(effectiveA.size, effectiveB.size),
+                            matchedSectorsCount = matchedCount,
+                            messageZh = "[自定义密钥直验] 正在验证扇区 $s / ${port.sectorCount - 1}..."
+                        )
+                        for (kHex in effectiveA) {
+                            currentCoroutineContext().ensureActive()
+                            if (rfAttemptCooldownMs > 0L) kotlinx.coroutines.delay(rfAttemptCooldownMs)
+                            if (runCatching { port.authenticateSectorWithKeyA(s, kHex.hexToByteArray()) }.getOrDefault(false)) {
+                                keyA = kHex; hitKeysMru.add(kHex); break
+                            }
                         }
-                        if (idx % 8 == 0) {
-                            _scanProgress.value = _scanProgress.value.copy(triedKeyCount = idx)
+                        for (kHex in effectiveB) {
+                            currentCoroutineContext().ensureActive()
+                            if (rfAttemptCooldownMs > 0L) kotlinx.coroutines.delay(rfAttemptCooldownMs)
+                            if (runCatching { port.authenticateSectorWithKeyB(s, kHex.hexToByteArray()) }.getOrDefault(false)) {
+                                keyB = kHex; hitKeysMru.add(kHex); break
+                            }
                         }
-                        val kBytes = kHex.hexToByteArray()
-                        if (keyA == null && runCatching { port.authenticateSectorWithKeyA(s, kBytes) }.getOrDefault(false)) {
-                            keyA = kHex; hitKeysMru.add(kHex)
+                    } else {
+                        val orderedCandidates = (hitKeysMru + baseKeys).distinct()
+                        _scanProgress.value = KeyScanProgress(
+                            running = true,
+                            currentSector = s,
+                            totalSectors = port.sectorCount,
+                            triedKeyCount = 0,
+                            totalKeyCount = orderedCandidates.size,
+                            matchedSectorsCount = matchedCount,
+                            messageZh = "[撞密钥模式] 正在碰撞扇区 $s / ${port.sectorCount - 1}..."
+                        )
+
+                        orderedCandidates.forEachIndexed { idx, kHex ->
+                            currentCoroutineContext().ensureActive()
+                            if (rfAttemptCooldownMs > 0L) {
+                                kotlinx.coroutines.delay(rfAttemptCooldownMs)
+                            }
+                            if (idx % 8 == 0) {
+                                _scanProgress.value = _scanProgress.value.copy(triedKeyCount = idx)
+                            }
+                            val kBytes = kHex.hexToByteArray()
+                            if (keyA == null && runCatching { port.authenticateSectorWithKeyA(s, kBytes) }.getOrDefault(false)) {
+                                keyA = kHex; hitKeysMru.add(kHex)
+                            }
+                            if (keyB == null && runCatching { port.authenticateSectorWithKeyB(s, kBytes) }.getOrDefault(false)) {
+                                keyB = kHex; hitKeysMru.add(kHex)
+                            }
+                            if (keyA != null && keyB != null) return@forEachIndexed
                         }
-                        if (keyB == null && runCatching { port.authenticateSectorWithKeyB(s, kBytes) }.getOrDefault(false)) {
-                            keyB = kHex; hitKeysMru.add(kHex)
-                        }
-                        if (keyA != null && keyB != null) return@forEachIndexed
                     }
 
                     if (keyA == null && keyB == null) {
@@ -110,7 +155,7 @@ class MifareClassicEngine {
                     currentSector = port.sectorCount,
                     totalSectors = port.sectorCount,
                     matchedSectorsCount = matchedCount,
-                    messageZh = "读取完成：成功解锁 $matchedCount / ${port.sectorCount} 个扇区"
+                    messageZh = "读取完成 (${authMode.labelZh})：成功解锁 $matchedCount / ${port.sectorCount} 个扇区"
                 )
                 MifareCardDump(tag.uid.toHexString(), port.sizeBytes, sectors, remark = remark)
             }
@@ -296,21 +341,35 @@ class MifareClassicEngine {
         writeBlock0Uid: Boolean = false,
         writeSectorTrailers: Boolean = false,
         selectedSectors: Set<Int>? = null,
-        unrestrictedMode: Boolean = false
+        unrestrictedMode: Boolean = false,
+        authMode: MifareKeyAuthMode = MifareKeyAuthMode.KEY_COLLISION_DICT,
+        customKeyConfig: CustomMifareKeyConfig = CustomMifareKeyConfig()
     ): Result<Int> = runCatching {
         cn.nfctoolbox.protocol.TransitWriteSafetyGuard.ensureNotProtectedTransitOrBankCard(targetTag, unrestrictedMode)
         val mc = targetTag.mifareClassic() ?: error("目标卡不支持 Mifare Classic 写入")
-        val keys = targetKeysHex
+        val dictKeys = targetKeysHex
             .distinct()
             .filter { HexUtils.isValidHex(it, 6) }
             .map { it.hexToByteArray() }
 
         var writtenBlocks = 0
         mc.useConnected { port ->
+            val customMap = if (authMode == MifareKeyAuthMode.CUSTOM_KNOWN_KEY) {
+                DumpAndKeyCodec.parseCustomSectorKeyMap(customKeyConfig, port.sectorCount)
+            } else emptyMap()
+
             for (sec in sourceDump.sectors) {
                 if (sec.sectorIndex >= port.sectorCount) continue
                 if (selectedSectors != null && sec.sectorIndex !in selectedSectors) continue
-                if (!authenticateForWrite(port, sec.sectorIndex, keys)) continue
+                val authed = if (authMode == MifareKeyAuthMode.CUSTOM_KNOWN_KEY) {
+                    val (candA, candB) = customMap[sec.sectorIndex] ?: (emptyList<String>() to emptyList<String>())
+                    val okB = candB.any { k -> runCatching { port.authenticateSectorWithKeyB(sec.sectorIndex, k.hexToByteArray()) }.getOrDefault(false) }
+                    val okA = !okB && candA.any { k -> runCatching { port.authenticateSectorWithKeyA(sec.sectorIndex, k.hexToByteArray()) }.getOrDefault(false) }
+                    okB || okA || (customKeyConfig.fallbackToVaultOnMiss && authenticateForWrite(port, sec.sectorIndex, dictKeys))
+                } else {
+                    authenticateForWrite(port, sec.sectorIndex, dictKeys)
+                }
+                if (!authed) continue
                 val firstBlock = port.sectorToBlock(sec.sectorIndex)
                 val count = port.getBlockCountInSector(sec.sectorIndex)
                 sec.blocks.forEachIndexed { idx, blockHex ->
