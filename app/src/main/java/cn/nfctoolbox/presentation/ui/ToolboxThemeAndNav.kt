@@ -1,13 +1,20 @@
 package cn.nfctoolbox.presentation.ui
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import cn.nfctoolbox.data.UserSettings
+import com.zeroui.kit.components.GlassDialogHost
+import com.zeroui.kit.components.HighRefreshRateEffect
+import com.zeroui.kit.components.LocalGlassDialogHost
 import com.zeroui.kit.glass.ShellGlassHost
+import com.zeroui.kit.glass.isLiquidGlassSupported
 import com.zeroui.kit.theme.GlassMode
 import com.zeroui.kit.theme.ZeroTheme
 
@@ -88,12 +95,20 @@ fun NfcToolboxZeroShell(
     content: @Composable () -> Unit
 ) {
     val themeSettings = userSettings.toZeroThemeSettings()
+    HighRefreshRateEffect()
     ZeroTheme(settings = themeSettings) {
+        val glassDialogHost = remember { GlassDialogHost() }
         ShellGlassHost(
             page = null,
-            liquidEnabled = themeSettings.glassMode == GlassMode.Liquid,
-            frostedEnabled = themeSettings.glassMode == GlassMode.Frosted,
-            content = content
-        )
+            liquidEnabled = themeSettings.glassMode == GlassMode.Liquid && isLiquidGlassSupported(),
+            frostedEnabled = themeSettings.glassMode == GlassMode.Frosted
+        ) {
+            CompositionLocalProvider(LocalGlassDialogHost provides glassDialogHost) {
+                Box {
+                    content()
+                    glassDialogHost.items.forEach { it() }
+                }
+            }
+        }
     }
 }

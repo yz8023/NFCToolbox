@@ -4,21 +4,27 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.*
-import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cn.nfctoolbox.data.BottomNavLayout
 import cn.nfctoolbox.presentation.ActiveTagMode
 import cn.nfctoolbox.presentation.NfcToolboxViewModel
+import com.zeroui.kit.components.ArrowPreference
+import com.zeroui.kit.components.BackButton
+import com.zeroui.kit.components.Icon
+import com.zeroui.kit.components.IconButton
+import com.zeroui.kit.components.ListCard
+import com.zeroui.kit.components.ManagedBottomSheet
+import com.zeroui.kit.components.NavBarItem
+import com.zeroui.kit.components.Scaffold
+import com.zeroui.kit.components.TopAppBar
+import com.zeroui.kit.components.ZeroNavigationBar
 import com.zeroui.kit.glass.LiquidBottomTab
 import com.zeroui.kit.glass.LiquidBottomTabs
 import com.zeroui.kit.glass.LocalCardGlass
@@ -32,15 +38,10 @@ import com.zeroui.kit.glass.rememberChromeBackdrop
 import com.zeroui.kit.glass.rememberLiquidBackdrop
 import com.zeroui.kit.theme.GlassMode
 import com.zeroui.kit.theme.UiStyle
-import top.yukonga.miuix.kmp.basic.FloatingNavigationBar
-import top.yukonga.miuix.kmp.basic.FloatingNavigationBarItem
-import top.yukonga.miuix.kmp.basic.NavigationBar as MiuixNavigationBar
-import top.yukonga.miuix.kmp.basic.NavigationBarDisplayMode
-import top.yukonga.miuix.kmp.basic.NavigationBarItem as MiuixNavigationBarItem
+import com.zeroui.kit.theme.ZeroTheme
 import top.yukonga.miuix.kmp.blur.ProgressiveBlur
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NfcToolboxMainApp(
     viewModel: NfcToolboxViewModel,
@@ -55,7 +56,7 @@ fun NfcToolboxMainApp(
 
     var currentTab by remember(initialTab) { mutableStateOf(initialTab) }
     var activeSubRoute by remember(initialSubRoute) { mutableStateOf(initialSubRoute) }
-    var showTopOverflowMenu by remember { mutableStateOf(false) }
+    var showTopOverflowSheet by remember { mutableStateOf(false) }
 
     BackHandler(enabled = activeSubRoute != null) {
         if (activeSubRoute == SubToolRoute.CONTINUOUS_SCANNER) {
@@ -71,6 +72,10 @@ fun NfcToolboxMainApp(
         val liquidBackdrop = if (isLiquidStyle) rememberLiquidBackdrop() else null
         val intensity = LocalLiquidIntensity.current
 
+        val navItems = remember {
+            MainNavTab.entries.map { NavBarItem(label = it.titleZh, icon = it.icon) }
+        }
+
         val bottomContentPadding = when {
             activeSubRoute != null -> 0.dp
             isMaterialStyle -> 0.dp
@@ -80,112 +85,38 @@ fun NfcToolboxMainApp(
         }
 
         Scaffold(
-            containerColor = Color.Transparent,
             topBar = {
                 TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = if (settings.glassMode != GlassMode.Off) {
-                            MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
-                        } else {
-                            MaterialTheme.colorScheme.surface
-                        }
-                    ),
-                    title = {
-                        Column {
-                            Text(
-                                text = activeSubRoute?.titleZh ?: "NFC 万能工具箱",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            activeSubRoute?.let { sub ->
-                                Text(
-                                    text = sub.subtitleZh,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
+                    title = activeSubRoute?.titleZh ?: "NFC 万能工具箱",
+                    subtitle = activeSubRoute?.subtitleZh.orEmpty(),
+                    color = if (settings.glassMode != GlassMode.Off) {
+                        ZeroTheme.colors.page.copy(alpha = 0.72f)
+                    } else {
+                        Color.Unspecified
                     },
                     navigationIcon = {
                         if (activeSubRoute != null) {
-                            IconButton(onClick = {
+                            BackButton(onClick = {
                                 if (activeSubRoute == SubToolRoute.CONTINUOUS_SCANNER) {
                                     viewModel.switchMode(ActiveTagMode.READ_INSPECT)
                                 }
                                 activeSubRoute = null
-                            }) {
-                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
-                            }
+                            })
                         }
                     },
                     actions = {
                         if (activeSubRoute == null) {
-                            // 快捷相机扫支付宝收钱码入口
                             IconButton(onClick = { activeSubRoute = SubToolRoute.ALIPAY_BLUE_RING }) {
                                 Icon(Icons.Outlined.Payments, contentDescription = "支付宝碰一碰")
                             }
-                            // 快捷 Wi-Fi 一碰连工作台入口
                             IconButton(onClick = { activeSubRoute = SubToolRoute.WIFI_QUICK_CONNECT }) {
                                 Icon(Icons.Outlined.Wifi, contentDescription = "Wi-Fi 一碰连")
                             }
-                            // 【置于顶部菜单栏】应用与主题设置直接按钮 + 更多菜单
                             IconButton(onClick = { activeSubRoute = SubToolRoute.APP_SETTINGS }) {
                                 Icon(Icons.Outlined.Settings, contentDescription = "应用与主题设置")
                             }
-                            Box {
-                                IconButton(onClick = { showTopOverflowMenu = true }) {
-                                    Icon(Icons.Outlined.MoreVert, contentDescription = "顶部菜单")
-                                }
-                                DropdownMenu(
-                                    expanded = showTopOverflowMenu,
-                                    onDismissRequest = { showTopOverflowMenu = false },
-                                    shape = RoundedCornerShape(16.dp)
-                                ) {
-                                    DropdownMenuItem(
-                                        text = { Text("应用与主题设置 (NEW-UI)") },
-                                        leadingIcon = { Icon(Icons.Outlined.Tune, contentDescription = null) },
-                                        onClick = {
-                                            showTopOverflowMenu = false
-                                            activeSubRoute = SubToolRoute.APP_SETTINGS
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("加密备份与恢复 (.nfcbak)") },
-                                        leadingIcon = { Icon(Icons.Outlined.EnhancedEncryption, contentDescription = null) },
-                                        onClick = {
-                                            showTopOverflowMenu = false
-                                            activeSubRoute = SubToolRoute.VAULT_BACKUP
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("交互式终端 CLI / APDU") },
-                                        leadingIcon = { Icon(Icons.Outlined.Terminal, contentDescription = null) },
-                                        onClick = {
-                                            showTopOverflowMenu = false
-                                            activeSubRoute = SubToolRoute.CLI_TERMINAL
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("本机芯片 & 免Root模拟诊断") },
-                                        leadingIcon = { Icon(Icons.Outlined.Security, contentDescription = null) },
-                                        onClick = {
-                                            showTopOverflowMenu = false
-                                            activeSubRoute = SubToolRoute.CHIP_AND_ROOT_DIAG
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("NFC 科普与合规声明") },
-                                        leadingIcon = { Icon(Icons.AutoMirrored.Outlined.HelpOutline, contentDescription = null) },
-                                        onClick = {
-                                            showTopOverflowMenu = false
-                                            activeSubRoute = SubToolRoute.HELP_KNOWLEDGE
-                                        }
-                                    )
-                                }
+                            IconButton(onClick = { showTopOverflowSheet = true }) {
+                                Icon(Icons.Outlined.MoreVert, contentDescription = "顶部菜单")
                             }
                         } else if (activeSubRoute != SubToolRoute.APP_SETTINGS) {
                             IconButton(onClick = { activeSubRoute = SubToolRoute.APP_SETTINGS }) {
@@ -197,24 +128,17 @@ fun NfcToolboxMainApp(
             },
             bottomBar = {
                 if (activeSubRoute == null && isMaterialStyle) {
-                    NavigationBar(
-                        containerColor = if (chromeBackdrop != null) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer,
+                    ZeroNavigationBar(
+                        items = navItems,
+                        selectedIndex = MainNavTab.entries.indexOf(currentTab),
+                        onSelect = { idx -> currentTab = MainNavTab.entries[idx] },
                         modifier = Modifier.frostedGlass(
                             backdrop = chromeBackdrop,
                             shape = RectangleShape,
-                            tint = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.6f),
+                            tint = ZeroTheme.colors.page.copy(alpha = 0.6f),
                             gradient = if (chromeBackdrop != null) ProgressiveBlur.Bottom else null
                         )
-                    ) {
-                        MainNavTab.entries.forEach { tab ->
-                            NavigationBarItem(
-                                selected = currentTab == tab,
-                                onClick = { currentTab = tab },
-                                icon = { Icon(tab.icon, contentDescription = tab.titleZh) },
-                                label = { Text(tab.titleZh, maxLines = 1) }
-                            )
-                        }
-                    }
+                    )
                 }
             }
         ) { innerPadding ->
@@ -232,7 +156,6 @@ fun NfcToolboxMainApp(
                                 else bottomContentPadding
                             )
                     ) {
-                        // 全局实时射频与外设状态横幅（设置页隐藏以保持清爽）
                         if (activeSubRoute != SubToolRoute.APP_SETTINGS) {
                             LiveRfStatusBanner(
                                 activeMode = uiState.activeMode,
@@ -343,43 +266,83 @@ fun NfcToolboxMainApp(
                                 .fillMaxWidth()
                                 .navigationBarsPadding()
                         ) {
-                            if (settings.bottomNavLayout == BottomNavLayout.FLOATING) {
-                                FloatingNavigationBar(
-                                    color = if (chromeBackdrop != null) Color.Transparent else MiuixTheme.colorScheme.surfaceContainer,
-                                    modifier = Modifier.frostedGlass(
-                                        backdrop = chromeBackdrop,
-                                        shape = RoundedCornerShape(50),
-                                        tint = MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.62f),
-                                        gradient = if (chromeBackdrop != null) ProgressiveBlur.Bottom else null
-                                    )
-                                ) {
-                                    MainNavTab.entries.forEach { tab ->
-                                        FloatingNavigationBarItem(
-                                            selected = currentTab == tab,
-                                            onClick = { currentTab = tab },
-                                            icon = tab.icon,
-                                            label = tab.titleZh
-                                        )
-                                    }
-                                }
-                            } else {
-                                MiuixNavigationBar(
-                                    mode = NavigationBarDisplayMode.IconAndText
-                                ) {
-                                    MainNavTab.entries.forEach { tab ->
-                                        MiuixNavigationBarItem(
-                                            selected = currentTab == tab,
-                                            onClick = { currentTab = tab },
-                                            icon = tab.icon,
-                                            label = tab.titleZh
-                                        )
-                                    }
-                                }
-                            }
+                            val floating = settings.bottomNavLayout == BottomNavLayout.FLOATING
+                            ZeroNavigationBar(
+                                items = navItems,
+                                selectedIndex = MainNavTab.entries.indexOf(currentTab),
+                                onSelect = { idx -> currentTab = MainNavTab.entries[idx] },
+                                floating = floating,
+                                modifier = Modifier.frostedGlass(
+                                    backdrop = chromeBackdrop,
+                                    shape = if (floating) RoundedCornerShape(50) else RectangleShape,
+                                    tint = MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.62f),
+                                    gradient = if (chromeBackdrop != null) ProgressiveBlur.Bottom else null
+                                )
+                            )
                         }
                     }
                 } else {
                     mainBody()
+                }
+            }
+        }
+
+        if (showTopOverflowSheet) {
+            ManagedBottomSheet(
+                onDismiss = { showTopOverflowSheet = false },
+                title = "快捷专业工具与系统设置"
+            ) {
+                ListCard(modifier = Modifier.fillMaxWidth()) {
+                    ArrowPreference(
+                        title = "应用与主题设置 (NEW-UI)",
+                        summary = SubToolRoute.APP_SETTINGS.subtitleZh,
+                        startAction = { Icon(Icons.Outlined.Tune, contentDescription = null) },
+                        onClick = {
+                            close {
+                                activeSubRoute = SubToolRoute.APP_SETTINGS
+                            }
+                        }
+                    )
+                    ArrowPreference(
+                        title = "加密备份与恢复 (.nfcbak)",
+                        summary = SubToolRoute.VAULT_BACKUP.subtitleZh,
+                        startAction = { Icon(Icons.Outlined.EnhancedEncryption, contentDescription = null) },
+                        onClick = {
+                            close {
+                                activeSubRoute = SubToolRoute.VAULT_BACKUP
+                            }
+                        }
+                    )
+                    ArrowPreference(
+                        title = "交互式终端 CLI / APDU",
+                        summary = SubToolRoute.CLI_TERMINAL.subtitleZh,
+                        startAction = { Icon(Icons.Outlined.Terminal, contentDescription = null) },
+                        onClick = {
+                            close {
+                                activeSubRoute = SubToolRoute.CLI_TERMINAL
+                            }
+                        }
+                    )
+                    ArrowPreference(
+                        title = "本机芯片 & 免Root模拟诊断",
+                        summary = SubToolRoute.CHIP_AND_ROOT_DIAG.subtitleZh,
+                        startAction = { Icon(Icons.Outlined.Security, contentDescription = null) },
+                        onClick = {
+                            close {
+                                activeSubRoute = SubToolRoute.CHIP_AND_ROOT_DIAG
+                            }
+                        }
+                    )
+                    ArrowPreference(
+                        title = "NFC 科普与合规声明",
+                        summary = SubToolRoute.HELP_KNOWLEDGE.subtitleZh,
+                        startAction = { Icon(Icons.AutoMirrored.Outlined.HelpOutline, contentDescription = null) },
+                        onClick = {
+                            close {
+                                activeSubRoute = SubToolRoute.HELP_KNOWLEDGE
+                            }
+                        }
+                    )
                 }
             }
         }

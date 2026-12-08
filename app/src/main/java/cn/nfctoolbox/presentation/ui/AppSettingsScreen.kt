@@ -10,7 +10,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
-import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -24,17 +23,20 @@ import cn.nfctoolbox.presentation.NfcToolboxViewModel
 import cn.nfctoolbox.presentation.ToolboxUiState
 import com.zeroui.kit.components.ArrowPreference
 import com.zeroui.kit.components.DropdownPreference
+import com.zeroui.kit.components.Icon
 import com.zeroui.kit.components.ListCard
 import com.zeroui.kit.components.SectionTitle
 import com.zeroui.kit.components.SegmentedTabs
+import com.zeroui.kit.components.Slider
 import com.zeroui.kit.components.SwitchPreference
+import com.zeroui.kit.components.Text
 import com.zeroui.kit.glass.isLiquidGlassSupported
 import com.zeroui.kit.glass.shaderUsable
 import com.zeroui.kit.theme.GlassMode
 import com.zeroui.kit.theme.ListDensity
 import com.zeroui.kit.theme.PaletteStyle
-import com.zeroui.kit.theme.TopBarStyle
 import com.zeroui.kit.theme.UiStyle
+import com.zeroui.kit.theme.ZeroTheme
 
 private val PRESET_SEED_COLORS = listOf(
     "电光蓝" to 0xFF3482FF.toInt(),
@@ -45,13 +47,6 @@ private val PRESET_SEED_COLORS = listOf(
     "石墨灰" to 0xFF455A64.toInt()
 )
 
-/**
- * 集成 NEW-UI (`ZeroTheme`) 全套外观个性化与工具箱全局设置页（由顶部导航栏右上角设置入口打开）：
- * - 三大视觉引擎：Miuix · Material 3 · Liquid Glass 液态玻璃 / Frosted 毛玻璃
- * - 色彩与深浅模式：跟随系统/浅色/深色、OLED 纯黑背景、Android 12+ 壁纸莫奈取色、6 套主题种子色、调色板风格、全局染色
- * - 导航与版式：底栏样式（悬浮胶囊 / 贴底栏）、顶栏样式、界面缩放 (85%~115%)、列表紧凑度、平滑连续曲率圆角
- * - NFC 射频与安全快捷设置：读卡震动、写后回读校验、专家无限制模式、快捷进入芯片诊断与加密保险箱
- */
 @Composable
 fun AppSettingsScreen(
     viewModel: NfcToolboxViewModel,
@@ -61,8 +56,8 @@ fun AppSettingsScreen(
     val settings by viewModel.userSettings.collectAsState()
     val liquidSupported = isLiquidGlassSupported()
     val shaderSupported = remember { shaderUsable() }
+    val colors = ZeroTheme.colors
 
-    // 组合三套主风格选择：0=Miuix经典, 1=Liquid Glass液态玻璃, 2=Material 3原生
     val currentEngineIndex = when {
         settings.uiStyle == UiStyle.Material -> 2
         settings.glassMode == GlassMode.Liquid -> 1
@@ -74,15 +69,18 @@ fun AppSettingsScreen(
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. 视觉风格引擎（参考 NEW-UI ThemeSettingsPage）
         item {
             SectionTitle("UI 视觉引擎 (NEW-UI)")
             ListCard {
-                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Text(
                         text = "选择全局组件与材质体系",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
+                        style = ZeroTheme.typography.label,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.content
                     )
                     SegmentedTabs(
                         labels = listOf("Miuix 灵动", "液态玻璃 Glass", "Material 3"),
@@ -131,8 +129,8 @@ fun AppSettingsScreen(
                 if (settings.glassMode != GlassMode.Off) {
                     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("玻璃折射与模糊浓度", style = MaterialTheme.typography.bodyMedium)
-                            Text("${settings.glassIntensity}%", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                            Text("玻璃折射与模糊浓度", style = ZeroTheme.typography.body, color = colors.content)
+                            Text("${settings.glassIntensity}%", style = ZeroTheme.typography.label, color = colors.accent)
                         }
                         Slider(
                             value = settings.glassIntensity.toFloat(),
@@ -144,7 +142,6 @@ fun AppSettingsScreen(
             }
         }
 
-        // 2. 深浅色、莫奈动态取色与主题色板
         item {
             SectionTitle("深浅模式与色彩方案")
             ListCard {
@@ -179,7 +176,7 @@ fun AppSettingsScreen(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("自定义主题种子色", style = MaterialTheme.typography.bodyMedium)
+                        Text("自定义主题种子色", style = ZeroTheme.typography.body, color = colors.content)
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -197,7 +194,7 @@ fun AppSettingsScreen(
                                             .clip(CircleShape)
                                             .background(Color(argb))
                                             .then(
-                                                if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                                if (selected) Modifier.border(3.dp, colors.content, CircleShape)
                                                 else Modifier
                                             ),
                                         contentAlignment = Alignment.Center
@@ -207,7 +204,7 @@ fun AppSettingsScreen(
                                         }
                                     }
                                     Spacer(Modifier.height(2.dp))
-                                    Text(name, style = MaterialTheme.typography.labelSmall)
+                                    Text(name, style = ZeroTheme.typography.caption, color = colors.contentMuted)
                                 }
                             }
                         }
@@ -237,7 +234,6 @@ fun AppSettingsScreen(
             }
         }
 
-        // 3. 导航栏、缩放与圆角版式
         item {
             SectionTitle("导航栏与界面排版")
             ListCard {
@@ -286,7 +282,6 @@ fun AppSettingsScreen(
             }
         }
 
-        // 4. NFC 读写行为与系统工具
         item {
             SectionTitle("NFC 射频行为与安全设置")
             ListCard {

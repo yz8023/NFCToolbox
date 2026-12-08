@@ -2,6 +2,7 @@ package cn.nfctoolbox.presentation.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -13,10 +14,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.automirrored.outlined.*
 import androidx.compose.material.icons.outlined.*
-import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -32,6 +33,20 @@ import cn.nfctoolbox.domain.WorkflowStep
 import cn.nfctoolbox.model.NdefRecordModel
 import cn.nfctoolbox.presentation.NfcToolboxViewModel
 import cn.nfctoolbox.presentation.ToolboxUiState
+import com.zeroui.kit.components.Button
+import com.zeroui.kit.components.ButtonVariant
+import com.zeroui.kit.components.Card
+import com.zeroui.kit.components.HorizontalDivider
+import com.zeroui.kit.components.Icon
+import com.zeroui.kit.components.IconButton
+import com.zeroui.kit.components.ManagedDialog
+import com.zeroui.kit.components.SegmentedTabs
+import com.zeroui.kit.components.Switch
+import com.zeroui.kit.components.SwitchPreference
+import com.zeroui.kit.components.Text
+import com.zeroui.kit.components.TextButton
+import com.zeroui.kit.components.TextField
+import com.zeroui.kit.theme.ZeroTheme
 import kotlinx.coroutines.launch
 
 // ============================================================================
@@ -60,14 +75,14 @@ fun HexCrcCalculatorScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionHeader(
                         title = "HEX / CRC / LRC / AccessBits / 值块计算器",
                         subtitle = "输入任意偶数位十六进制，实时输出全套 ISO14443-A/B CRC、MAD CRC-8 及控制位解析",
                         icon = Icons.Outlined.Calculate
                     )
-                    OutlinedTextField(
+                    TextField(
                         value = hexInput,
                         onValueChange = {
                             hexInput = it.uppercase()
@@ -75,40 +90,48 @@ fun HexCrcCalculatorScreen(
                                 viewModel.calculateHexAndChecksums(it)
                             }
                         },
-                        label = { Text("输入十六进制字节串 (支持空格/冒号分隔)") },
-                        textStyle = LocalTextStyle.current.copy(fontFamily = MonoFontFamily),
+                        label = "输入十六进制字节串 (支持空格/冒号分隔)",
+                        textStyle = ZeroTheme.typography.body.copy(fontFamily = MonoFontFamily),
                         modifier = Modifier.fillMaxWidth()
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = { viewModel.calculateHexAndChecksums(hexInput) },
+                            variant = ButtonVariant.Primary,
                             modifier = Modifier.weight(1f)
                         ) { Text("立即计算全部校验") }
-                        OutlinedButton(onClick = {
-                            val vbHex = HexAndCrcCalculatorEngine.buildM1ValueBlockHex(
-                                vbValInput.toIntOrNull() ?: 0,
-                                vbAddrInput.toIntOrNull(16) ?: 1
-                            )
-                            hexInput = vbHex
-                            viewModel.calculateHexAndChecksums(vbHex)
-                        }) { Text("生成值块16B") }
+                        TextButton(
+                            text = "生成值块16B",
+                            onClick = {
+                                val vbHex = HexAndCrcCalculatorEngine.buildM1ValueBlockHex(
+                                    vbValInput.toIntOrNull() ?: 0,
+                                    vbAddrInput.toIntOrNull(16) ?: 1
+                                )
+                                hexInput = vbHex
+                                viewModel.calculateHexAndChecksums(vbHex)
+                            }
+                        )
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
+                        TextField(
                             value = utf8Input,
                             onValueChange = { utf8Input = it },
-                            label = { Text("UTF-8 文本转 HEX") },
+                            label = "UTF-8 文本转 HEX",
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
-                        FilledTonalButton(onClick = {
-                            if (utf8Input.isNotEmpty()) {
-                                val h = HexAndCrcCalculatorEngine.utf8ToHex(utf8Input)
-                                hexInput = h
-                                viewModel.calculateHexAndChecksums(h)
+                        TextButton(
+                            text = "转 HEX",
+                            variant = ButtonVariant.Primary,
+                            onClick = {
+                                if (utf8Input.isNotEmpty()) {
+                                    val h = HexAndCrcCalculatorEngine.utf8ToHex(utf8Input)
+                                    hexInput = h
+                                    viewModel.calculateHexAndChecksums(h)
+                                }
                             }
-                        }) { Text("转 HEX") }
+                        )
                     }
                 }
             }
@@ -116,8 +139,8 @@ fun HexCrcCalculatorScreen(
 
         uiState.latestHexCalculatorResult?.let { res ->
             item {
-                ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         SectionHeader(title = "计算结果 (${res.byteLength} 字节 · 点击任意行复制)", icon = Icons.AutoMirrored.Outlined.FactCheck)
                         CopyableParamRow("ISO14443-A CRC_A (2B LE)", res.crc16Iso14443ALittleEndianHex)
                         CopyableParamRow("ISO14443-B CRC_B (2B LE)", res.crc16Iso14443BLittleEndianHex)
@@ -152,6 +175,7 @@ fun CliTerminalAndApduScreen(
     viewModel: NfcToolboxViewModel,
     uiState: ToolboxUiState
 ) {
+    val colors = ZeroTheme.colors
     var modeTab by remember { mutableIntStateOf(0) } // 0=交互式CLI+指令片段, 1=连续会话APDU脚本
     var cmdInput by remember { mutableStateOf("help") }
     var snippetTitle by remember { mutableStateOf("") }
@@ -165,15 +189,12 @@ fun CliTerminalAndApduScreen(
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) {
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                listOf("交互式终端 CLI & 片段库", "连续会话 APDU & 原始通道").forEachIndexed { idx, t ->
-                    SegmentedButton(
-                        selected = modeTab == idx,
-                        onClick = { modeTab = idx },
-                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = 2)
-                    ) { Text(t, fontSize = 12.sp) }
-                }
-            }
+            SegmentedTabs(
+                labels = listOf("交互式终端 CLI & 片段库", "连续会话 APDU & 原始通道"),
+                selectedIndex = modeTab,
+                onSelected = { modeTab = it },
+                modifier = Modifier.fillMaxWidth()
+            )
         }
 
         if (modeTab == 0) {
@@ -183,8 +204,8 @@ fun CliTerminalAndApduScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 item {
-                    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             SectionHeader(
                                 title = "指令片段库 (支持 \${UID} / \${PWD} 变量替换)",
                                 icon = Icons.Outlined.IntegrationInstructions
@@ -193,33 +214,30 @@ fun CliTerminalAndApduScreen(
                                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                AssistChip(onClick = { viewModel.executeTerminalCliCommand("help") }, label = { Text("help 语法手册") })
-                                AssistChip(onClick = { cmdInput = "hf 14a raw 3000" }, label = { Text("读页 0..3") })
-                                AssistChip(onClick = { cmdInput = "apdu 00A4040007D276000085010100" }, label = { Text("选 NDEF AID") })
-                                AssistChip(onClick = { cmdInput = "pixl ver" }, label = { Text("Pixl 版本") })
+                                ZeroActionChip(label = "help 语法手册", onClick = { viewModel.executeTerminalCliCommand("help") })
+                                ZeroActionChip(label = "读页 0..3", onClick = { cmdInput = "hf 14a raw 3000" })
+                                ZeroActionChip(label = "选 NDEF AID", onClick = { cmdInput = "apdu 00A4040007D276000085010100" })
+                                ZeroActionChip(label = "Pixl 版本", onClick = { cmdInput = "pixl ver" })
                                 uiState.commandSnippets.forEach { snip ->
-                                    AssistChip(
-                                        onClick = { viewModel.runCommandSnippet(snip) },
-                                        label = { Text(snip.title) },
-                                        trailingIcon = {
-                                            Icon(
-                                                Icons.Outlined.Close,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(13.dp).clickable { viewModel.deleteCommandSnippet(snip.snippetId) }
-                                            )
-                                        }
+                                    ZeroActionChip(
+                                        label = snip.title,
+                                        onClick = { viewModel.runCommandSnippet(snip) }
                                     )
                                 }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                OutlinedTextField(snippetTitle, { snippetTitle = it }, label = { Text("片段名") }, singleLine = true, modifier = Modifier.width(110.dp))
-                                OutlinedTextField(snippetTemplate, { snippetTemplate = it }, label = { Text("CLI 模板") }, singleLine = true, modifier = Modifier.weight(1f))
-                                FilledTonalButton(onClick = {
-                                    if (snippetTitle.isNotBlank() && snippetTemplate.isNotBlank()) {
-                                        viewModel.saveCommandSnippet(CommandSnippet(title = snippetTitle.trim(), cliCommandTemplate = snippetTemplate.trim()))
-                                        snippetTitle = ""
+                                TextField(snippetTitle, { snippetTitle = it }, label = "片段名", singleLine = true, modifier = Modifier.width(110.dp))
+                                TextField(snippetTemplate, { snippetTemplate = it }, label = "CLI 模板", singleLine = true, modifier = Modifier.weight(1f))
+                                TextButton(
+                                    text = "存",
+                                    variant = ButtonVariant.Primary,
+                                    onClick = {
+                                        if (snippetTitle.isNotBlank() && snippetTemplate.isNotBlank()) {
+                                            viewModel.saveCommandSnippet(CommandSnippet(title = snippetTitle.trim(), cliCommandTemplate = snippetTemplate.trim()))
+                                            snippetTitle = ""
+                                        }
                                     }
-                                }) { Text("存") }
+                                )
                             }
                         }
                     }
@@ -227,48 +245,67 @@ fun CliTerminalAndApduScreen(
 
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("终端输出回显 (${uiState.terminalLogs.size})", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { viewModel.clearTerminalLogs() }) { Text("清屏") }
+                        Text("终端输出回显 (${uiState.terminalLogs.size})", style = ZeroTheme.typography.label, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        ZeroActionChip(label = "清屏", onClick = { viewModel.clearTerminalLogs() })
                     }
                 }
 
                 items(uiState.terminalLogs, key = { it.id }) { log ->
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (log.success) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.errorContainer,
-                        modifier = Modifier.fillMaxWidth()
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                if (log.success) colors.outline.copy(alpha = 0.22f)
+                                else colors.danger.copy(alpha = 0.16f)
+                            )
+                            .padding(10.dp)
                     ) {
-                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("> ${log.commandInput} (${log.elapsedMs}ms)", fontFamily = MonoFontFamily, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            Text(log.messageZh, fontFamily = MonoFontFamily, fontSize = 11.5.sp)
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "> ${log.commandInput} (${log.elapsedMs}ms)",
+                                style = ZeroTheme.typography.caption.copy(fontFamily = MonoFontFamily, fontSize = 12.sp),
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = log.messageZh,
+                                style = ZeroTheme.typography.caption.copy(fontFamily = MonoFontFamily, fontSize = 11.5.sp)
+                            )
                         }
                     }
                 }
             }
 
             // 底部命令行输入栏
-            Surface(tonalElevation = 4.dp) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.card)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedTextField(
+                    TextField(
                         value = cmdInput,
                         onValueChange = { cmdInput = it },
-                        placeholder = { Text("输入 hf 14a raw / apdu / gen4 / cu cmd / pixl ...") },
+                        label = "输入 hf 14a raw / apdu / gen4 / cu cmd / pixl ...",
+                        useLabelAsPlaceholder = true,
                         singleLine = true,
-                        textStyle = LocalTextStyle.current.copy(fontFamily = MonoFontFamily, fontSize = 13.sp),
+                        textStyle = ZeroTheme.typography.body.copy(fontFamily = MonoFontFamily, fontSize = 13.sp),
                         modifier = Modifier.weight(1f)
                     )
-                    Button(onClick = {
-                        if (cmdInput.isNotBlank()) {
-                            viewModel.executeTerminalCliCommand(cmdInput)
-                        }
-                    }) {
-                        Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = "发送")
+                    IconButton(
+                        onClick = {
+                            if (cmdInput.isNotBlank()) {
+                                viewModel.executeTerminalCliCommand(cmdInput)
+                            }
+                        },
+                        backgroundColor = colors.accent
+                    ) {
+                        Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = "发送", tint = colors.onAccent)
                     }
                 }
             }
@@ -279,8 +316,8 @@ fun CliTerminalAndApduScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 item {
-                    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             SectionHeader(
                                 title = "连续射频会话 APDU 脚本引擎",
                                 subtitle = "同一 IsoDep 会话顺序执行，自动修正 6C XX 长度并自动拼接 61 XX GET RESPONSE",
@@ -291,9 +328,9 @@ fun CliTerminalAndApduScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 ApduStatusWordDecoder.BUILTIN_APDU_PRESETS.forEach { (title, hex) ->
-                                    AssistChip(
-                                        onClick = { apduScriptText = if (apduScriptText.isBlank()) hex else "$apduScriptText\n$hex" },
-                                        label = { Text(title, fontSize = 11.sp) }
+                                    ZeroActionChip(
+                                        label = title,
+                                        onClick = { apduScriptText = if (apduScriptText.isBlank()) hex else "$apduScriptText\n$hex" }
                                     )
                                 }
                             }
@@ -302,33 +339,34 @@ fun CliTerminalAndApduScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 RawIoChannel.entries.forEach { ch ->
-                                    FilterChip(
+                                    ZeroSelectableChip(
+                                        label = ch.name,
                                         selected = selectedChannel == ch,
-                                        onClick = { selectedChannel = ch },
-                                        label = { Text(ch.name, fontSize = 11.sp) }
+                                        onClick = { selectedChannel = ch }
                                     )
                                 }
                             }
-                            OutlinedTextField(
+                            TextField(
                                 value = apduScriptText,
                                 onValueChange = { apduScriptText = it },
-                                label = { Text("每行一条十六进制 APDU 或原始帧（# 注释自动忽略）") },
-                                minLines = 4,
+                                label = "每行一条十六进制 APDU 或原始帧（# 注释自动忽略）",
                                 maxLines = 8,
-                                textStyle = LocalTextStyle.current.copy(fontFamily = MonoFontFamily, fontSize = 12.sp),
+                                textStyle = ZeroTheme.typography.caption.copy(fontFamily = MonoFontFamily, fontSize = 12.sp),
                                 modifier = Modifier.fillMaxWidth()
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(
                                     onClick = { viewModel.runApduScriptOnLatestTag(apduScriptText) },
+                                    variant = ButtonVariant.Primary,
                                     modifier = Modifier.weight(1f)
                                 ) { Text("贴卡连续执行脚本") }
-                                FilledTonalButton(
+                                TextButton(
+                                    text = "单条发送",
                                     onClick = {
                                         val firstLine = apduScriptText.lines().firstOrNull { !it.trim().startsWith("#") && it.isNotBlank() }.orEmpty()
                                         if (firstLine.isNotBlank()) viewModel.sendApduHexOnLatestTag(selectedChannel, firstLine.trim())
                                     }
-                                ) { Text("单条发送") }
+                                )
                             }
                         }
                     }
@@ -337,17 +375,20 @@ fun CliTerminalAndApduScreen(
                 if (apduLogs.isNotEmpty()) {
                     item {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("APDU 报文追踪 (${apduLogs.size} 条)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                            TextButton(onClick = { viewModel.clearApduTraceLogs() }) { Text("清空") }
+                            Text("APDU 报文追踪 (${apduLogs.size} 条)", style = ZeroTheme.typography.label, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            ZeroActionChip(label = "清空", onClick = { viewModel.clearApduTraceLogs() })
                         }
                     }
                     items(apduLogs.reversed()) { entry ->
-                        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text("[${entry.channel}] ${entry.elapsedMs}ms", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                                Text("TX -> ${entry.txHex}", fontFamily = MonoFontFamily, fontSize = 11.5.sp)
-                                Text("RX <- ${entry.rxHex ?: "ERROR"}", fontFamily = MonoFontFamily, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                                Text(entry.statusExplanationZh, style = MaterialTheme.typography.bodySmall)
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(10.dp)
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("[${entry.channel}] ${entry.elapsedMs}ms", style = ZeroTheme.typography.caption, color = colors.accent)
+                                Text("TX -> ${entry.txHex}", style = ZeroTheme.typography.caption.copy(fontFamily = MonoFontFamily, fontSize = 11.5.sp))
+                                Text("RX <- ${entry.rxHex ?: "ERROR"}", style = ZeroTheme.typography.caption.copy(fontFamily = MonoFontFamily, fontSize = 11.5.sp), fontWeight = FontWeight.Bold)
+                                Text(entry.statusExplanationZh, style = ZeroTheme.typography.caption)
                             }
                         }
                     }
@@ -367,6 +408,7 @@ fun ContinuousScannerScreen(
     uiState: ToolboxUiState
 ) {
     val context = LocalContext.current
+    val colors = ZeroTheme.colors
     var deduplicate by remember { mutableStateOf(true) }
 
     LaunchedEffect(Unit) {
@@ -379,66 +421,69 @@ fun ContinuousScannerScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionHeader(
                         title = "连续门禁/标签批量盘点器 (已扫 ${uiState.continuousScannedTags.size} 张)",
                         subtitle = "连续贴卡自动换算正反向 10 位喷码 (8H10D) 与韦根 26/34，一键导出制卡表格 CSV",
                         icon = Icons.Outlined.QrCodeScanner
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Switch(
-                            checked = deduplicate,
-                            onCheckedChange = {
-                                deduplicate = it
-                                viewModel.startContinuousTagScanner(it)
-                            }
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text("按 UID 自动去重并累加刷卡次数", style = MaterialTheme.typography.bodySmall)
-                    }
+                    SwitchPreference(
+                        title = "按 UID 自动去重并累加刷卡次数",
+                        checked = deduplicate,
+                        onCheckedChange = {
+                            deduplicate = it
+                            viewModel.startContinuousTagScanner(it)
+                        },
+                        insideMargin = PaddingValues(vertical = 4.dp)
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = { viewModel.startContinuousTagScanner(deduplicate) },
+                            variant = ButtonVariant.Primary,
                             modifier = Modifier.weight(1f)
                         ) { Text("保持连续盘点模式") }
-                        FilledTonalButton(
+                        TextButton(
+                            text = "复制 CSV",
+                            enabled = uiState.continuousScannedTags.isNotEmpty(),
                             onClick = {
                                 val csv = viewModel.exportContinuousScannerCsv()
                                 copyTextToClipboard(context, "盘点 CSV", csv, "已复制全部盘点 CSV 到剪贴板")
-                            },
-                            enabled = uiState.continuousScannedTags.isNotEmpty()
-                        ) { Text("复制 CSV") }
-                        OutlinedButton(onClick = { viewModel.clearContinuousTagScanner() }) {
-                            Text("清空")
-                        }
+                            }
+                        )
+                        TextButton(
+                            text = "清空",
+                            onClick = { viewModel.clearContinuousTagScanner() }
+                        )
                     }
                 }
             }
         }
 
         items(uiState.continuousScannedTags, key = { "${it.sequenceNo}_${it.uidHex}" }) { item ->
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(12.dp)
+            ) {
                 Row(
-                    modifier = Modifier.padding(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = "#${item.sequenceNo}  UID: ${item.uidHex}",
-                            fontFamily = MonoFontFamily,
+                            style = ZeroTheme.typography.body.copy(fontFamily = MonoFontFamily),
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = "反序8H10D=${item.card10DReversed8H10D} | 正序10D=${item.card10DForward} | WG26=${item.wiegand26}",
-                            fontFamily = MonoFontFamily,
-                            fontSize = 11.5.sp,
-                            color = MaterialTheme.colorScheme.primary
+                            style = ZeroTheme.typography.caption.copy(fontFamily = MonoFontFamily, fontSize = 11.5.sp),
+                            color = colors.accent
                         )
                         Text(
                             text = "${item.tagFamilyZh} (SAK=${item.sakHex}, ATQA=${item.atqaHex})",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            style = ZeroTheme.typography.caption,
+                            color = colors.contentMuted
                         )
                     }
                     StatusPillBadge(text = "×${item.hitCount}", active = true)
@@ -458,6 +503,7 @@ fun AutomationWorkflowScreen(
     uiState: ToolboxUiState
 ) {
     val context = LocalContext.current
+    val colors = ZeroTheme.colors
     val workflows by viewModel.savedWorkflows.collectAsState()
 
     var wfId by remember { mutableStateOf("home_night") }
@@ -481,44 +527,49 @@ fun AutomationWorkflowScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionHeader(
                         title = "新建 / 编辑条件自动化任务链",
                         subtitle = "写入 nfctoolbox://task/{id} 至贴纸，手机一碰即可按时间窗/Wi-Fi/电量触发动作链",
                         icon = Icons.Outlined.Bolt
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(wfId, { wfId = it }, label = { Text("工作流英文ID") }, singleLine = true, modifier = Modifier.weight(1f))
-                        OutlinedTextField(wfTitle, { wfTitle = it }, label = { Text("工作流名称") }, singleLine = true, modifier = Modifier.weight(1.3f))
+                        TextField(wfId, { wfId = it }, label = "工作流英文ID", singleLine = true, modifier = Modifier.weight(1f))
+                        TextField(wfTitle, { wfTitle = it }, label = "工作流名称", singleLine = true, modifier = Modifier.weight(1.3f))
                     }
 
                     val stepLabels = listOf("中文TTS语音", "调节音量%", "手电筒开关", "HTTP Webhook", "打开Scheme/URL", "时间段分支(22:00~07:00)", "Wi-Fi名称分支", "低电量分支")
                     Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         stepLabels.forEachIndexed { idx, name ->
-                            FilterChip(selected = addStepType == idx, onClick = { addStepType = idx; param1 = ""; param2 = "" }, label = { Text(name, fontSize = 11.sp) })
+                            ZeroSelectableChip(
+                                label = name,
+                                selected = addStepType == idx,
+                                onClick = { addStepType = idx; param1 = ""; param2 = "" }
+                            )
                         }
                     }
 
                     when (addStepType) {
-                        0 -> OutlinedTextField(param1, { param1 = it }, label = { Text("TTS 播报中文内容") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        1 -> OutlinedTextField(param1, { param1 = it }, label = { Text("目标媒体音量百分比 (0..100)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        2 -> OutlinedTextField(param1, { param1 = it }, label = { Text("输入 ON 开启手电筒，OFF 关闭") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        0 -> TextField(param1, { param1 = it }, label = "TTS 播报中文内容", singleLine = true, modifier = Modifier.fillMaxWidth())
+                        1 -> TextField(param1, { param1 = it }, label = "目标媒体音量百分比 (0..100)", singleLine = true, modifier = Modifier.fillMaxWidth())
+                        2 -> TextField(param1, { param1 = it }, label = "输入 ON 开启手电筒，OFF 关闭", singleLine = true, modifier = Modifier.fillMaxWidth())
                         3 -> {
-                            OutlinedTextField(param1, { param1 = it }, label = { Text("HomeAssistant / 米家局域网 Webhook URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                            OutlinedTextField(param2, { param2 = it }, label = { Text("POST JSON Body (选填)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            TextField(param1, { param1 = it }, label = "HomeAssistant / 米家局域网 Webhook URL", singleLine = true, modifier = Modifier.fillMaxWidth())
+                            TextField(param2, { param2 = it }, label = "POST JSON Body (选填)", singleLine = true, modifier = Modifier.fillMaxWidth())
                         }
-                        4 -> OutlinedTextField(param1, { param1 = it }, label = { Text("启动 URI / App Scheme") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        5 -> OutlinedTextField(param1, { param1 = it }, label = { Text("夜间命中播报语（如 已进入夜间静音模式）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        4 -> TextField(param1, { param1 = it }, label = "启动 URI / App Scheme", singleLine = true, modifier = Modifier.fillMaxWidth())
+                        5 -> TextField(param1, { param1 = it }, label = "夜间命中播报语（如 已进入夜间静音模式）", singleLine = true, modifier = Modifier.fillMaxWidth())
                         6 -> {
-                            OutlinedTextField(param1, { param1 = it }, label = { Text("期望连接的 Wi-Fi SSID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                            OutlinedTextField(param2, { param2 = it }, label = { Text("命中时播报提示") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            TextField(param1, { param1 = it }, label = "期望连接的 Wi-Fi SSID", singleLine = true, modifier = Modifier.fillMaxWidth())
+                            TextField(param2, { param2 = it }, label = "命中时播报提示", singleLine = true, modifier = Modifier.fillMaxWidth())
                         }
-                        7 -> OutlinedTextField(param1, { param1 = it }, label = { Text("低电量阈值 % (如 20)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        7 -> TextField(param1, { param1 = it }, label = "低电量阈值 % (如 20)", singleLine = true, modifier = Modifier.fillMaxWidth())
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilledTonalButton(
+                        TextButton(
+                            text = "追加动作步骤 (${draftSteps.size})",
                             onClick = {
                                 val step: WorkflowStep = when (addStepType) {
                                     0 -> WorkflowStep.SpeakTts(param1.ifBlank { "NFC 自动化已触发" })
@@ -543,7 +594,7 @@ fun AutomationWorkflowScreen(
                                 draftSteps = draftSteps + step
                             },
                             modifier = Modifier.weight(1f)
-                        ) { Text("追加动作步骤 (${draftSteps.size})") }
+                        )
 
                         Button(
                             onClick = {
@@ -559,39 +610,55 @@ fun AutomationWorkflowScreen(
                                     )
                                 }
                             },
+                            variant = ButtonVariant.Primary,
                             modifier = Modifier.weight(1f)
                         ) { Text("保存并准备贴卡写入") }
                     }
 
                     draftSteps.forEachIndexed { i, st ->
-                        Text("步骤 ${i + 1}: $st", style = MaterialTheme.typography.labelSmall, fontFamily = MonoFontFamily)
+                        Text("步骤 ${i + 1}: $st", style = ZeroTheme.typography.caption.copy(fontFamily = MonoFontFamily))
                     }
                 }
             }
         }
 
         items(workflows, key = { it.workflowId }) { wf ->
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(12.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(wf.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Text("触发 URI: nfctoolbox://task/${wf.workflowId}", fontFamily = MonoFontFamily, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+                            Text(wf.title, style = ZeroTheme.typography.label, fontWeight = FontWeight.Bold)
+                            Text(
+                                "触发 URI: nfctoolbox://task/${wf.workflowId}",
+                                style = ZeroTheme.typography.caption.copy(fontFamily = MonoFontFamily, fontSize = 11.sp),
+                                color = colors.accent
+                            )
                         }
                         Switch(checked = wf.enabled, onCheckedChange = { viewModel.toggleWorkflowEnabled(wf, it) })
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = {
-                            viewModel.prepareWriteRecords(
-                                listOf(
-                                    NdefRecordModel.CustomLocationUri("nfctoolbox://task/${wf.workflowId}", wf.title),
-                                    NdefRecordModel.AppLaunch("cn.nfctoolbox", "nfctoolbox://task/${wf.workflowId}", includeAar = true)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(
+                            text = "写入 NFC 贴纸",
+                            variant = ButtonVariant.Primary,
+                            minHeight = 32.dp,
+                            onClick = {
+                                viewModel.prepareWriteRecords(
+                                    listOf(
+                                        NdefRecordModel.CustomLocationUri("nfctoolbox://task/${wf.workflowId}", wf.title),
+                                        NdefRecordModel.AppLaunch("cn.nfctoolbox", "nfctoolbox://task/${wf.workflowId}", includeAar = true)
+                                    )
                                 )
-                            )
-                        }) { Text("写入 NFC 贴纸") }
-                        FilledTonalButton(onClick = { viewModel.executeSavedWorkflowIfTriggered(context, wf.workflowId) }) {
-                            Text("立即试运行")
-                        }
+                            }
+                        )
+                        TextButton(
+                            text = "立即试运行",
+                            minHeight = 32.dp,
+                            onClick = { viewModel.executeSavedWorkflowIfTriggered(context, wf.workflowId) }
+                        )
+                        Spacer(Modifier.weight(1f))
                         IconButton(onClick = { viewModel.deleteSavedWorkflow(wf.workflowId) }) {
                             Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除")
                         }
@@ -611,7 +678,7 @@ fun ChipAndRootDiagScreen(
     viewModel: NfcToolboxViewModel,
     uiState: ToolboxUiState
 ) {
-    val context = LocalContext.current
+    val colors = ZeroTheme.colors
     val chip = viewModel.localChipProfile
     val root by viewModel.rootState.collectAsState()
     val nciLogs by viewModel.nciLogs.collectAsState()
@@ -623,8 +690,8 @@ fun ChipAndRootDiagScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionHeader(
                         title = "本机 NFC 射频控制芯片硬件诊断",
                         subtitle = "${chip.chipVendorZh} · ${chip.chipModelGuessZh}",
@@ -637,16 +704,16 @@ fun ChipAndRootDiagScreen(
                             "HCE Type4=${chip.supportsHceType4} | Android15 OEM扩展=${chip.supportsAndroid15OemUidEmulation} | Raw NCI=${chip.supportsAndroid15RawNciUidEmulation}",
                         monospace = false
                     )
-                    Text(chip.normalModeReadableSummaryZh, style = MaterialTheme.typography.bodySmall)
-                    Text(chip.normalModeWritableSummaryZh, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                    Text(chip.emulationCapabilitySummaryZh, style = MaterialTheme.typography.bodySmall)
+                    Text(chip.normalModeReadableSummaryZh, style = ZeroTheme.typography.caption)
+                    Text(chip.normalModeWritableSummaryZh, style = ZeroTheme.typography.caption, color = colors.accent)
+                    Text(chip.emulationCapabilitySummaryZh, style = ZeroTheme.typography.caption)
                 }
             }
         }
 
         item {
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionHeader(
                         title = "Android 15+ 免 Root 模拟 (PixelCardEmulator 双后端) & Root 工具箱",
                         subtitle = root.descriptionZh,
@@ -656,28 +723,34 @@ fun ChipAndRootDiagScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = { viewModel.tryGrantNoRootShizukuPermission() },
+                            variant = ButtonVariant.Primary,
                             modifier = Modifier.weight(1f)
                         ) { Text("通过 Shizuku/Su 自动授权") }
-                        FilledTonalButton(
+                        TextButton(
+                            text = "无损还原原机快照",
                             onClick = { viewModel.stopAllEmulationAndRestoreDefault() },
                             modifier = Modifier.weight(1f)
-                        ) { Text("无损还原原机快照") }
+                        )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { viewModel.restartSystemNfcService(false) }, modifier = Modifier.weight(1f)) {
-                            Text("Root 软重启 NFC")
-                        }
-                        OutlinedButton(onClick = { viewModel.refreshNciLogs() }, modifier = Modifier.weight(1f)) {
-                            Text("抓取底层 NCI 日志")
-                        }
+                        TextButton(
+                            text = "Root 软重启 NFC",
+                            onClick = { viewModel.restartSystemNfcService(false) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            text = "抓取底层 NCI 日志",
+                            onClick = { viewModel.refreshNciLogs() },
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                     if (nciLogs.isNotEmpty()) {
-                        OutlinedTextField(
+                        TextField(
                             value = nciLogs.joinToString("\n"),
                             onValueChange = {},
                             readOnly = true,
                             maxLines = 10,
-                            textStyle = LocalTextStyle.current.copy(fontFamily = MonoFontFamily, fontSize = 10.5.sp),
+                            textStyle = ZeroTheme.typography.caption.copy(fontFamily = MonoFontFamily, fontSize = 10.5.sp),
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -705,7 +778,6 @@ fun VaultBackupScreen(
     var pendingEncryptedBytes by remember { mutableStateOf<ByteArray?>(null) }
     var plainJsonPreview by remember { mutableStateOf<String?>(null) }
 
-    // 保存 .nfcbak 文件到系统文件管理器
     val createDocLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri ->
@@ -721,7 +793,6 @@ fun VaultBackupScreen(
         }
     }
 
-    // 打开外部 .nfcbak 备份包预览与恢复
     val openDocLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -742,52 +813,48 @@ fun VaultBackupScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionHeader(
                         title = "离线加密保险箱 (.nfcbak v4 · PBKDF2 + AES-256-GCM)",
                         subtitle = "100% 本地离线加解密，支持全量备份与 13 大数据模块细粒度勾选部分导出/选择性恢复",
                         icon = Icons.Outlined.EnhancedEncryption
                     )
 
-                    OutlinedTextField(
+                    TextField(
                         value = password,
                         onValueChange = { password = it },
-                        label = { Text("保险箱加解密口令（至少 4 位字符）") },
+                        label = "保险箱加解密口令（至少 4 位字符）",
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedButton(onClick = { selectedModules = BackupDataModule.entries.toSet() }) { Text("全选13模块", fontSize = 11.sp) }
-                        OutlinedButton(onClick = {
-                            selectedModules = setOf(BackupDataModule.MIFARE_KEYS, BackupDataModule.MIFARE_DUMPS)
-                        }) { Text("仅密钥+Dump", fontSize = 11.sp) }
-                        OutlinedButton(onClick = {
-                            selectedModules = setOf(BackupDataModule.EMULATION_SLOTS, BackupDataModule.WORKFLOWS, BackupDataModule.TEMPLATES)
-                        }) { Text("仅卡槽+自动化", fontSize = 11.sp) }
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ZeroActionChip(label = "全选13模块", onClick = { selectedModules = BackupDataModule.entries.toSet() })
+                        ZeroActionChip(
+                            label = "仅密钥+Dump",
+                            onClick = { selectedModules = setOf(BackupDataModule.MIFARE_KEYS, BackupDataModule.MIFARE_DUMPS) }
+                        )
+                        ZeroActionChip(
+                            label = "仅卡槽+自动化",
+                            onClick = { selectedModules = setOf(BackupDataModule.EMULATION_SLOTS, BackupDataModule.WORKFLOWS, BackupDataModule.TEMPLATES) }
+                        )
                     }
 
-                    // 13 大模块自由勾选列表
                     BackupDataModule.entries.chunked(2).forEach { pair ->
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             pair.forEach { mod ->
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clickable {
-                                            selectedModules = if (mod in selectedModules) selectedModules - mod else selectedModules + mod
-                                        }
-                                ) {
-                                    Checkbox(
-                                        checked = mod in selectedModules,
-                                        onCheckedChange = { checked ->
-                                            selectedModules = if (checked) selectedModules + mod else selectedModules - mod
-                                        }
-                                    )
-                                    Text(mod.labelZh, style = MaterialTheme.typography.labelSmall)
-                                }
+                                ZeroBoolCheckbox(
+                                    checked = mod in selectedModules,
+                                    onCheckedChange = { checked ->
+                                        selectedModules = if (checked) selectedModules + mod else selectedModules - mod
+                                    },
+                                    label = mod.labelZh,
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
                         }
                     }
@@ -799,41 +866,42 @@ fun VaultBackupScreen(
                                 createDocLauncher.launch("nfctoolbox_${suffix}_backup.nfcbak")
                             },
                             enabled = password.length >= 4 && selectedModules.isNotEmpty(),
+                            variant = ButtonVariant.Primary,
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("导出加密 .nfcbak")
                         }
-                        FilledTonalButton(
+                        TextButton(
+                            text = "导出明文 JSON",
+                            enabled = selectedModules.isNotEmpty(),
                             onClick = {
                                 scope.launch {
                                     viewModel.exportSelectivePlainJsonBackup(BackupScopeFilter(modules = selectedModules)).onSuccess { json ->
                                         plainJsonPreview = json
                                     }
                                 }
-                            },
-                            enabled = selectedModules.isNotEmpty()
-                        ) { Text("导出明文 JSON") }
+                            }
+                        )
                     }
 
                     HorizontalDivider()
-                    Text("从备份包预览与选择性恢复：", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    Text("从备份包预览与选择性恢复：", style = ZeroTheme.typography.label, fontWeight = FontWeight.Bold)
                     RestoreConflictStrategy.entries.forEach { st ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.clickable { restoreStrategy = st }
-                        ) {
-                            RadioButton(selected = restoreStrategy == st, onClick = { restoreStrategy = st })
-                            Text(st.labelZh, style = MaterialTheme.typography.bodySmall)
-                        }
+                        ZeroRadioOptionRow(
+                            label = st.labelZh,
+                            selected = restoreStrategy == st,
+                            onClick = { restoreStrategy = st }
+                        )
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilledTonalButton(
+                        TextButton(
+                            text = "① 选择 .nfcbak 文件预览",
                             onClick = { openDocLauncher.launch(arrayOf("*/*")) },
                             modifier = Modifier.weight(1f)
-                        ) { Text("① 选择 .nfcbak 文件预览") }
+                        )
                         Button(
                             onClick = {
                                 pendingEncryptedBytes?.let { bytes ->
@@ -846,6 +914,7 @@ fun VaultBackupScreen(
                                 }
                             },
                             enabled = pendingEncryptedBytes != null && password.length >= 4,
+                            variant = ButtonVariant.Primary,
                             modifier = Modifier.weight(1f)
                         ) { Text("② 按勾选模块恢复") }
                     }
@@ -859,34 +928,47 @@ fun VaultBackupScreen(
     }
 
     plainJsonPreview?.let { json ->
-        AlertDialog(
-            onDismissRequest = { plainJsonPreview = null },
-            title = { Text("可移植明文 JSON 备份") },
-            text = {
-                OutlinedTextField(
+        ManagedDialog(
+            onDismiss = { plainJsonPreview = null },
+            title = "可移植明文 JSON 备份"
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextField(
                     value = json,
                     onValueChange = { plainJsonPreview = it },
                     maxLines = 12,
-                    textStyle = LocalTextStyle.current.copy(fontFamily = MonoFontFamily, fontSize = 11.sp),
+                    textStyle = ZeroTheme.typography.caption.copy(fontFamily = MonoFontFamily, fontSize = 11.sp),
                     modifier = Modifier.fillMaxWidth()
                 )
-            },
-            confirmButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = {
-                        viewModel.importSelectivePlainJsonVaultBackup(json, selectedModules, restoreStrategy)
-                        plainJsonPreview = null
-                    }) { Text("从此文本恢复") }
-                    Button(onClick = {
-                        copyTextToClipboard(context, "JSON 备份", json)
-                        plainJsonPreview = null
-                    }) { Text("复制 JSON") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    TextButton(
+                        text = "关闭",
+                        onClick = { close { plainJsonPreview = null } }
+                    )
+                    TextButton(
+                        text = "从此文本恢复",
+                        onClick = {
+                            close {
+                                viewModel.importSelectivePlainJsonVaultBackup(json, selectedModules, restoreStrategy)
+                                plainJsonPreview = null
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        text = "复制 JSON",
+                        variant = ButtonVariant.Primary,
+                        onClick = {
+                            close {
+                                copyTextToClipboard(context, "JSON 备份", json)
+                                plainJsonPreview = null
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { plainJsonPreview = null }) { Text("关闭") }
             }
-        )
+        }
     }
 }
 
@@ -902,11 +984,11 @@ fun HelpKnowledgeScreen(viewModel: NfcToolboxViewModel) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         items(viewModel.helpKnowledgeArticles, key = { it.id }) { art ->
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     StatusPillBadge(text = art.categoryZh, active = true)
-                    Text(art.titleZh, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text(art.contentMarkdownZh, style = MaterialTheme.typography.bodySmall)
+                    Text(art.titleZh, style = ZeroTheme.typography.title, fontWeight = FontWeight.Bold)
+                    Text(art.contentMarkdownZh, style = ZeroTheme.typography.caption)
                 }
             }
         }

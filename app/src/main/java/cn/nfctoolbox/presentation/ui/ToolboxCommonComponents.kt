@@ -3,6 +3,8 @@ package cn.nfctoolbox.presentation.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Image
@@ -14,7 +16,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
-import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -24,6 +25,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -39,7 +42,17 @@ import cn.nfctoolbox.presentation.ActiveTagMode
 import cn.nfctoolbox.root.EmulationActiveTier
 import cn.nfctoolbox.root.RfFieldEvent
 import com.google.zxing.BarcodeFormat
-import com.zeroui.kit.components.Card as ZeroCard
+import com.zeroui.kit.components.Badge
+import com.zeroui.kit.components.Button
+import com.zeroui.kit.components.ButtonVariant
+import com.zeroui.kit.components.Card
+import com.zeroui.kit.components.Checkbox as KitCheckbox
+import com.zeroui.kit.components.HorizontalDivider
+import com.zeroui.kit.components.Icon
+import com.zeroui.kit.components.LoadingIndicator
+import com.zeroui.kit.components.Text
+import com.zeroui.kit.components.TextButton
+import com.zeroui.kit.theme.ZeroTheme
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -57,6 +70,14 @@ fun copyTextToClipboard(context: Context, label: String, text: String, toastHint
     Toast.makeText(context, toastHint ?: "已复制 $label", Toast.LENGTH_SHORT).show()
 }
 
+fun queryUriDisplayName(context: Context, uri: Uri): String {
+    return runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull()?.takeIf { it.isNotBlank() } ?: (uri.lastPathSegment ?: "keys.txt")
+}
+
 fun parseHexColor(colorTag: String): Color {
     val clean = colorTag.removePrefix("#")
     val argb = when (clean.length) {
@@ -65,6 +86,187 @@ fun parseHexColor(colorTag: String): Color {
         else -> 0xFF78909C.toInt()
     }
     return Color(argb)
+}
+
+/** 布尔值勾选框封装（底层 100% 委托至 `com.zeroui.kit.components.Checkbox`） */
+@Composable
+fun ZeroBoolCheckbox(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    label: String? = null
+) {
+    if (label == null) {
+        KitCheckbox(
+            state = if (checked) ToggleableState.On else ToggleableState.Off,
+            onClick = { onCheckedChange(!checked) },
+            modifier = modifier,
+            enabled = enabled
+        )
+    } else {
+        Row(
+            modifier = modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(enabled = enabled, role = Role.Checkbox) { onCheckedChange(!checked) }
+                .padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            KitCheckbox(
+                state = if (checked) ToggleableState.On else ToggleableState.Off,
+                onClick = { onCheckedChange(!checked) },
+                enabled = enabled
+            )
+            Text(
+                text = label,
+                style = ZeroTheme.typography.caption,
+                color = ZeroTheme.colors.content,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/** 可选择胶囊标签芯片（遵循 `ZeroTheme.colors`，自动适配 Miuix / Liquid Glass / Material） */
+@Composable
+fun ZeroSelectableChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIcon: ImageVector? = null,
+    trailingIcon: (@Composable () -> Unit)? = null
+) {
+    val colors = ZeroTheme.colors
+    val bgColor = if (selected) colors.accent else colors.outline.copy(alpha = 0.22f)
+    val fgColor = if (selected) colors.onAccent else colors.content
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(bgColor)
+            .clickable(role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        if (leadingIcon != null) {
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                tint = fgColor,
+                modifier = Modifier.size(15.dp)
+            )
+        }
+        Text(
+            text = label,
+            style = ZeroTheme.typography.caption,
+            color = fgColor,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        if (trailingIcon != null) {
+            trailingIcon()
+        }
+    }
+}
+
+/** 快捷动作胶囊芯片（遵循 `ZeroTheme.colors`） */
+@Composable
+fun ZeroActionChip(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIcon: ImageVector? = null,
+    enabled: Boolean = true
+) {
+    val colors = ZeroTheme.colors
+    val fg = if (enabled) colors.accent else colors.contentMuted.copy(alpha = 0.5f)
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(colors.accent.copy(alpha = if (enabled) 0.13f else 0.06f))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        if (leadingIcon != null) {
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                tint = fg,
+                modifier = Modifier.size(15.dp)
+            )
+        }
+        Text(
+            text = label,
+            style = ZeroTheme.typography.caption,
+            color = fg,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/** 单选项行（无 M3 RadioButton 依赖，纯 `ZeroTheme.colors` 渲染） */
+@Composable
+fun ZeroRadioOptionRow(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null
+) {
+    val colors = ZeroTheme.colors
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) colors.accent.copy(alpha = 0.11f) else Color.Transparent)
+            .clickable(role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(18.dp)
+                .border(
+                    width = 2.dp,
+                    color = if (selected) colors.accent else colors.contentMuted,
+                    shape = CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            if (selected) {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(colors.accent)
+                )
+            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = ZeroTheme.typography.body,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = colors.content
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = ZeroTheme.typography.caption,
+                    color = colors.contentMuted
+                )
+            }
+        }
+    }
 }
 
 /** 顶部全局实时射频状态横幅（支持查看当前贴卡模式、忙碌进度、外部场强感知与随时取消） */
@@ -81,109 +283,107 @@ fun LiveRfStatusBanner(
     onCancelBusy: () -> Unit,
     onTriggerExternalPoll: () -> Unit
 ) {
+    val colors = ZeroTheme.colors
     val isSpecialArmed = activeMode != ActiveTagMode.READ_INSPECT
     val accentColor = when {
-        busy -> MaterialTheme.colorScheme.tertiary
-        isSpecialArmed -> MaterialTheme.colorScheme.secondary
-        emulationTier != EmulationActiveTier.NONE -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.primary
+        busy -> colors.accent
+        isSpecialArmed -> colors.accent
+        emulationTier != EmulationActiveTier.NONE -> colors.success
+        else -> colors.accent
     }
-    val textColor = MaterialTheme.colorScheme.onSurface
-    val subTextColor = MaterialTheme.colorScheme.onSurfaceVariant
 
-    ZeroCard(
+    Card(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp)
-            .animateContentSize()
+            .animateContentSize(),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
     ) {
-        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (busy) {
+                LoadingIndicator(
+                    size = 18.dp,
+                    strokeWidth = 2.2.dp,
+                    color = accentColor
+                )
+            } else {
+                Icon(
+                    imageVector = if (extStatus.connected) Icons.Outlined.Usb else Icons.Outlined.Sensors,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            Text(
+                text = activeModeLabelZh(activeMode),
+                style = ZeroTheme.typography.label,
+                fontWeight = FontWeight.Bold,
+                color = colors.content
+            )
+            Spacer(Modifier.weight(1f))
+
+            StatusPillBadge(
+                text = when {
+                    extStatus.connected -> "外设: ${extStatus.deviceName.take(10)}"
+                    !hwStatus.hasNfcHardware -> "无内置NFC(可连外设)"
+                    hwStatus.isNfcEnabled -> "本机NFC就绪"
+                    else -> "NFC开关已关"
+                },
+                active = extStatus.connected || hwStatus.isNfcEnabled
+            )
+            if (rfFieldEvent.fieldOn) {
+                StatusPillBadge(text = "读卡场强 ON", active = true)
+            }
+        }
+
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = statusBannerZh,
+            style = ZeroTheme.typography.caption,
+            color = colors.contentMuted,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        if (busy || isSpecialArmed || extStatus.connected || emulationTier != EmulationActiveTier.NONE) {
+            Spacer(Modifier.height(6.dp))
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 if (busy) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.2.dp,
-                        color = accentColor
-                    )
-                } else {
-                    Icon(
-                        imageVector = if (extStatus.connected) Icons.Outlined.Usb else Icons.Outlined.Sensors,
-                        contentDescription = null,
-                        tint = accentColor,
-                        modifier = Modifier.size(19.dp)
+                    Button(
+                        onClick = onCancelBusy,
+                        minHeight = 30.dp,
+                        insideMargin = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("取消任务", fontSize = 12.sp)
+                    }
+                }
+                if (isSpecialArmed && !busy) {
+                    TextButton(
+                        text = "切回常规读卡",
+                        onClick = onResetToReadMode,
+                        minHeight = 30.dp,
+                        insideMargin = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        textStyle = ZeroTheme.typography.caption
                     )
                 }
-                Text(
-                    text = activeModeLabelZh(activeMode),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = textColor
-                )
-                Spacer(Modifier.weight(1f))
-
-                // 硬件胶囊徽章
-                StatusPillBadge(
-                    text = when {
-                        extStatus.connected -> "外设: ${extStatus.deviceName.take(10)}"
-                        !hwStatus.hasNfcHardware -> "无内置NFC(可连外设)"
-                        hwStatus.isNfcEnabled -> "本机NFC就绪"
-                        else -> "NFC开关已关"
-                    },
-                    active = extStatus.connected || hwStatus.isNfcEnabled
-                )
-                if (rfFieldEvent.fieldOn) {
-                    StatusPillBadge(text = "读卡场强 ON", active = true)
-                }
-            }
-
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = statusBannerZh,
-                style = MaterialTheme.typography.bodySmall,
-                color = subTextColor,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            if (busy || isSpecialArmed || extStatus.connected || emulationTier != EmulationActiveTier.NONE) {
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (busy) {
-                        FilledTonalButton(
-                            onClick = onCancelBusy,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
-                            modifier = Modifier.height(30.dp)
-                        ) {
-                            Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("取消任务", fontSize = 12.sp)
-                        }
-                    }
-                    if (isSpecialArmed && !busy) {
-                        OutlinedButton(
-                            onClick = onResetToReadMode,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                            modifier = Modifier.height(30.dp)
-                        ) {
-                            Text("切回常规读卡", fontSize = 12.sp)
-                        }
-                    }
-                    if (extStatus.connected && !busy) {
-                        FilledTonalButton(
-                            onClick = onTriggerExternalPoll,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                            modifier = Modifier.height(30.dp)
-                        ) {
-                            Icon(Icons.Outlined.Radar, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("外设立即寻卡执行", fontSize = 12.sp)
-                        }
+                if (extStatus.connected && !busy) {
+                    Button(
+                        onClick = onTriggerExternalPoll,
+                        variant = ButtonVariant.Primary,
+                        minHeight = 30.dp,
+                        insideMargin = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Icon(Icons.Outlined.Radar, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("外设立即寻卡执行", fontSize = 12.sp)
                     }
                 }
             }
@@ -193,19 +393,15 @@ fun LiveRfStatusBanner(
 
 @Composable
 fun StatusPillBadge(text: String, active: Boolean) {
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-        else MaterialTheme.colorScheme.outline.copy(alpha = 0.16f)
-    ) {
-        Text(
-            text = text,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-            style = MaterialTheme.typography.labelSmall,
-            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            fontWeight = FontWeight.SemiBold
-        )
-    }
+    Badge(
+        text = text,
+        accent = active,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold,
+        cornerRadius = 50.dp,
+        horizontalPadding = 8.dp,
+        verticalPadding = 3.dp
+    )
 }
 
 fun activeModeLabelZh(mode: ActiveTagMode): String = when (mode) {
@@ -264,7 +460,6 @@ fun SkeuomorphicNfcCard(
             .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
             .padding(16.dp)
     ) {
-        // 音乐黑胶装饰圆环或支付宝蓝环装饰光圈
         if (categoryCode == "MUSIC_VINYL" || categoryCode == "ALIPAY_TOUCH") {
             Box(
                 modifier = Modifier
@@ -285,9 +480,10 @@ fun SkeuomorphicNfcCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = Color.White.copy(alpha = 0.20f)
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.20f))
                 ) {
                     Icon(
                         imageVector = style.icon,
@@ -300,7 +496,7 @@ fun SkeuomorphicNfcCard(
                     Text(
                         text = title,
                         color = Color.White,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = ZeroTheme.typography.title,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -308,26 +504,34 @@ fun SkeuomorphicNfcCard(
                     Text(
                         text = style.badgeTextZh,
                         color = Color.White.copy(alpha = 0.80f),
-                        style = MaterialTheme.typography.labelSmall
+                        style = ZeroTheme.typography.caption
                     )
                 }
                 if (isEmulatingNow) {
-                    Surface(shape = RoundedCornerShape(50), color = Color(0xFF00E676)) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(0xFF00E676))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
                         Text(
                             text = "实时模拟中",
                             color = Color(0xFF003314),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            style = ZeroTheme.typography.caption,
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 } else if (!extraBadgeRight.isNullOrBlank()) {
-                    Surface(shape = RoundedCornerShape(50), color = Color.White.copy(alpha = 0.18f)) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.18f))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
                         Text(
                             text = extraBadgeRight,
                             color = Color.White,
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            style = ZeroTheme.typography.caption
                         )
                     }
                 }
@@ -346,7 +550,6 @@ fun SkeuomorphicNfcCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // 拟物金属触点小芯片
                 Box(
                     modifier = Modifier
                         .size(width = 28.dp, height = 20.dp)
@@ -357,7 +560,7 @@ fun SkeuomorphicNfcCard(
                 Text(
                     text = uidFormatted,
                     color = Color.White,
-                    fontFamily = MonoFontFamily,
+                    style = ZeroTheme.typography.body.copy(fontFamily = MonoFontFamily),
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 14.sp,
                     modifier = Modifier.clickable {
@@ -378,7 +581,7 @@ fun SkeuomorphicNfcCard(
                 Text(
                     text = subtitle,
                     color = Color.White.copy(alpha = 0.86f),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = ZeroTheme.typography.caption,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -405,6 +608,7 @@ fun SectionHeader(
     icon: ImageVector? = null,
     trailing: (@Composable () -> Unit)? = null
 ) {
+    val colors = ZeroTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -415,7 +619,7 @@ fun SectionHeader(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = colors.accent,
                 modifier = Modifier.size(20.dp)
             )
             Spacer(Modifier.width(8.dp))
@@ -423,14 +627,15 @@ fun SectionHeader(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
+                style = ZeroTheme.typography.title,
+                fontWeight = FontWeight.Bold,
+                color = colors.content
             )
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    style = ZeroTheme.typography.caption,
+                    color = colors.contentMuted
                 )
             }
         }
@@ -447,11 +652,12 @@ fun CopyableParamRow(
 ) {
     val context = LocalContext.current
     if (value.isBlank()) return
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+    val colors = ZeroTheme.colors
+    Box(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.outline.copy(alpha = 0.22f))
             .clickable { copyTextToClipboard(context, label, value) }
     ) {
         Row(
@@ -461,13 +667,14 @@ fun CopyableParamRow(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    style = ZeroTheme.typography.caption,
+                    color = colors.contentMuted
                 )
                 Text(
                     text = value,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = if (monospace) MonoFontFamily else null,
+                    style = if (monospace) ZeroTheme.typography.body.copy(fontFamily = MonoFontFamily)
+                    else ZeroTheme.typography.body,
+                    color = colors.content,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -476,7 +683,7 @@ fun CopyableParamRow(
             Icon(
                 imageVector = Icons.Outlined.ContentCopy,
                 contentDescription = "复制",
-                tint = MaterialTheme.colorScheme.primary,
+                tint = colors.accent,
                 modifier = Modifier.size(16.dp)
             )
         }
@@ -486,15 +693,17 @@ fun CopyableParamRow(
 /** 写前芯片容量预算可视化条（直观对比 NTAG213 / NTAG215 / M1 1K / NTAG216 是否装得下） */
 @Composable
 fun ChipCapacityBudgetCard(budget: NdefBudgetReport) {
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val colors = ZeroTheme.colors
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.DataUsage, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                Icon(Icons.Outlined.DataUsage, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(
                     text = "芯片容量预算：${budget.recordCount} 条记录 · Type2 TLV 共 ${budget.type2TlvTotalBytes} 字节",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold
+                    style = ZeroTheme.typography.label,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.content
                 )
             }
             budget.chipCompatibility.take(6).forEach { fit ->
@@ -505,7 +714,8 @@ fun ChipCapacityBudgetCard(budget: NdefBudgetReport) {
                 ) {
                     Text(
                         text = fit.chipNameZh,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = ZeroTheme.typography.caption,
+                        color = colors.content,
                         modifier = Modifier.weight(1f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -513,9 +723,8 @@ fun ChipCapacityBudgetCard(budget: NdefBudgetReport) {
                     Text(
                         text = if (fit.fits) "✓ 剩余 ${fit.remainingOrOverflowBytes}B / ${fit.usableBytes}B"
                         else "✗ 超出 ${-fit.remainingOrOverflowBytes}B (${fit.usableBytes}B)",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = MonoFontFamily,
-                        color = if (fit.fits) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error,
+                        style = ZeroTheme.typography.caption.copy(fontFamily = MonoFontFamily),
+                        color = if (fit.fits) colors.success else colors.danger,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
@@ -532,28 +741,29 @@ fun HighlightedHexBlockRow(
     rawHexFallback: String?,
     onClickEdit: (() -> Unit)? = null
 ) {
+    val colors = ZeroTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+            .background(colors.outline.copy(alpha = 0.20f))
             .then(if (onClickEdit != null) Modifier.clickable { onClickEdit() } else Modifier)
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = blockLabel,
-            fontFamily = MonoFontFamily,
+            style = ZeroTheme.typography.caption.copy(fontFamily = MonoFontFamily),
             fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = colors.contentMuted,
             modifier = Modifier.width(46.dp)
         )
         if (spans.isEmpty()) {
             Text(
                 text = rawHexFallback ?: "-------------------------------- (未认证/不可读)",
-                fontFamily = MonoFontFamily,
+                style = ZeroTheme.typography.caption.copy(fontFamily = MonoFontFamily),
                 fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.outline,
+                color = colors.contentMuted,
                 modifier = Modifier.weight(1f)
             )
         } else {
@@ -570,7 +780,7 @@ fun HighlightedHexBlockRow(
                             .clip(RoundedCornerShape(4.dp))
                             .background(
                                 when {
-                                    isErrorRole -> MaterialTheme.colorScheme.errorContainer
+                                    isErrorRole -> colors.danger.copy(alpha = 0.20f)
                                     span.hasDiffAgainstBaseline -> Color(0xFFFFD54F).copy(alpha = 0.35f)
                                     else -> roleColor.copy(alpha = 0.16f)
                                 }
@@ -584,10 +794,10 @@ fun HighlightedHexBlockRow(
                     ) {
                         Text(
                             text = span.hexText,
-                            fontFamily = MonoFontFamily,
+                            style = ZeroTheme.typography.caption.copy(fontFamily = MonoFontFamily),
                             fontSize = 11.5.sp,
                             fontWeight = if (span.hasDiffAgainstBaseline || isErrorRole) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isErrorRole) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                            color = if (isErrorRole) colors.danger else colors.content
                         )
                     }
                 }
@@ -597,7 +807,7 @@ fun HighlightedHexBlockRow(
             Icon(
                 imageVector = Icons.Outlined.Edit,
                 contentDescription = "编辑该块",
-                tint = MaterialTheme.colorScheme.primary,
+                tint = colors.accent,
                 modifier = Modifier.size(15.dp)
             )
         }
@@ -612,6 +822,7 @@ fun QrPreviewCard(
     showBarcodeAlso: Boolean = false
 ) {
     if (payloadContent.isBlank()) return
+    val colors = ZeroTheme.colors
     val qrBitmap = remember(payloadContent) {
         runCatching { QrBarcodeGenerator.generateBitmap(payloadContent, BarcodeFormat.QR_CODE, 420, 420) }.getOrNull()
     }
@@ -621,13 +832,13 @@ fun QrPreviewCard(
         } else null
     }
 
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+    Card(modifier = Modifier.fillMaxWidth()) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(titleZh, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Text(titleZh, style = ZeroTheme.typography.label, fontWeight = FontWeight.Bold, color = colors.content)
             qrBitmap?.let { bmp ->
                 Image(
                     bitmap = bmp.asImageBitmap(),
@@ -653,9 +864,8 @@ fun QrPreviewCard(
             }
             Text(
                 text = payloadContent,
-                style = MaterialTheme.typography.labelSmall,
-                fontFamily = MonoFontFamily,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = ZeroTheme.typography.caption.copy(fontFamily = MonoFontFamily),
+                color = colors.contentMuted,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )

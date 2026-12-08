@@ -9,5 +9,7 @@
     <string name="shortcut_vinyl_long">Write Music Vinyl NFC Tag</string>
     <string name="shortcut_xiaomi_short">Xiaomi Tap</string>
     <string name="shortcut_xiaomi_long">Write Xiaomi Tap-to-Connect Tag</string>
+    <string name="shortcut_alipay_short">Alipay Ring</string>
+    <string name="shortcut_alipay_long">Create Alipay Tap-to-Pay Tag</string>
     <string name="legal_notice">Legal Notice: Use only with NFC tags you own or are authorized to manage. All tag data stays 100% local on device.</string>
 </resources>
