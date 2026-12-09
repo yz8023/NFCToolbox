@@ -1,0 +1,33 @@
+# Build
+build/
+*/build/
+*/*/build/
+
+# Gradle
+.gradle/
+local.properties
+
+# Android
+*.iml
+.idea/
+captures/
+.cxx/
+
+# Keystore: local-release.jks is required for release builds, tracked intentionally
+# (This is a self-signed local key, not a production store.)
+# *.jks
+
+# IDE
+*.iml
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Releases (APKs are artifacts, not source)
+releases/*.apk
+releases/*.zip
+
+# Temp
+/tmp/
