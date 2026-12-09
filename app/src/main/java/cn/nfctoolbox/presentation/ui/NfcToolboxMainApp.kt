@@ -361,6 +361,7 @@ fun NfcToolboxMainApp(
                                 SubToolRoute.AUTOMATION_WORKFLOW -> AutomationWorkflowScreen(viewModel, uiState)
                                 SubToolRoute.CHIP_AND_ROOT_DIAG -> ChipAndRootDiagScreen(viewModel, uiState)
                                 SubToolRoute.VAULT_BACKUP -> VaultBackupScreen(viewModel, uiState)
+                                SubToolRoute.AMIIBO_VAULT -> AmiiboVaultScreen(viewModel, uiState)
                                 SubToolRoute.HELP_KNOWLEDGE -> HelpKnowledgeScreen(viewModel)
                                 else -> Unit
                             }
@@ -596,6 +597,12 @@ fun NfcToolboxMainApp(
                         summary = SubToolRoute.CLI_TERMINAL.subtitleZh,
                         startAction = { Icon(Icons.Outlined.Terminal, contentDescription = null) },
                         onClick = { close { pushSubRoute(SubToolRoute.CLI_TERMINAL) } }
+                    )
+                    ArrowPreference(
+                        title = "Amiibo 全量离线图鉴",
+                        summary = SubToolRoute.AMIIBO_VAULT.subtitleZh,
+                        startAction = { Icon(Icons.Outlined.SportsEsports, contentDescription = null) },
+                        onClick = { close { pushSubRoute(SubToolRoute.AMIIBO_VAULT) } }
                     )
                     ArrowPreference(
                         title = "本机芯片 & 免Root模拟诊断",

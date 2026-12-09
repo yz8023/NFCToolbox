@@ -100,6 +100,7 @@ enum class SubToolRoute(
     AUTOMATION_WORKFLOW("本机专属自动化快捷贴", "仅安装了本工具箱的手机生效 · 多条件联动控制", Icons.Outlined.Bolt),
     CHIP_AND_ROOT_DIAG("本机 NFC 芯片 & 免Root/Root 诊断", "NXP/ST 硬件鉴别 · PixelCardEmulator 双免Root后端授权", Icons.Outlined.Security),
     VAULT_BACKUP("卡包与保险箱备份恢复 (.nfcbak)", "支持任意口令加密或明文 JSON · 全量与细粒度合并恢复", Icons.Outlined.EnhancedEncryption),
+    AMIIBO_VAULT("Amiibo 全量离线图鉴", "离线图鉴浏览 · 镜像重签名 · Flipper/Chameleon 烧录", Icons.Outlined.SportsEsports),
     HELP_KNOWLEDGE("NFC 协议科普 & 合规声明", "零内置密钥铁律 · 门禁滚动码防刷死指南 · 常见芯片对比", Icons.AutoMirrored.Outlined.HelpOutline)
 }
 
