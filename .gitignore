@@ -4,3 +4,6 @@
 /.kotlin/
 /.gradle/
 /local.properties
+
+# Release artifacts
+/releases/*.apk
