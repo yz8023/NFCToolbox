@@ -379,7 +379,7 @@ class EncryptedBackupManager(private val db: AppDatabase) {
     ): FullVaultSnapshot {
         val m = scope.modules
         val raw = FullVaultSnapshot(
-            version = 4,
+            version = 5,
             exportedAtMs = System.currentTimeMillis(),
             isPartialBackup = !scope.isFullScope,
             includedModules = m.toList(),
