@@ -103,7 +103,7 @@ class AmiiboVaultEngine(private val context: Context) {
     fun toFlipperNfc(dump: ByteArray, item: AmiiboCatalogItem): String {
         val capped = dump.copyOf(minOf(dump.size, 540))
         val pages = (0 until capped.size / 4).map { i ->
-            i to capped.copyOfRange(i * 4, i * 4 + 4).toHexString()
+            i to with(HexUtils) { capped.copyOfRange(i * 4, i * 4 + 4).toHexString() }
         }
         val uidHex = pages.firstOrNull()?.second?.take(14) ?: ""
         return CrossHardwareFormatCodec.exportNtagPagesToFlipperNfc(
@@ -114,7 +114,7 @@ class AmiiboVaultEngine(private val context: Context) {
     }
 
     /** 将镜像转为大写十六进制字符串。 */
-    fun toBinHex(dump: ByteArray): String = dump.toHexString()
+    fun toBinHex(dump: ByteArray): String = with(HexUtils) { dump.toHexString() }
 
     /** 将镜像切分为 135 页（每页 4 字节），供 Chameleon Ultra 写卡使用。 */
     fun toChameleonPages(dump: ByteArray): List<ByteArray> {
@@ -127,11 +127,11 @@ class AmiiboVaultEngine(private val context: Context) {
 
     /** 提取镜像前 7 字节 UID（不足 8 字节返回空串）。 */
     fun uidOf(dump: ByteArray): String =
-        if (dump.size < 8) "" else dump.copyOfRange(0, 7).toHexString()
+        if (dump.size < 8) "" else with(HexUtils) { dump.copyOfRange(0, 7).toHexString() }
 
     /** 提取镜像第 13–16 字节的 CC（不足 16 字节返回空串）。 */
     fun ccOf(dump: ByteArray): String =
-        if (dump.size < 16) "" else dump.copyOfRange(12, 16).toHexString()
+        if (dump.size < 16) "" else with(HexUtils) { dump.copyOfRange(12, 16).toHexString() }
 
     /**
      * 随机化镜像 UID：重写前 7 字节（首字节固定 0x04），并重新计算第 5 字节 BCC。
@@ -150,7 +150,7 @@ class AmiiboVaultEngine(private val context: Context) {
 
     /** 用户导入的 Amiibo 零售密钥（hex）。仅作本地派生用途，绝不内置默认值。 */
     data class UserProvidedAmiiboKeys(val retailKeyHex: String) {
-        fun bytes(): ByteArray = retailKeyHex.hexToByteArray()
+        fun bytes(): ByteArray = with(HexUtils) { retailKeyHex.hexToByteArray() }
     }
 
     /** Amiibo 主密钥的一半（8 字节）。 */
@@ -168,7 +168,7 @@ class AmiiboVaultEngine(private val context: Context) {
      * 密钥长度不合法时返回 null。
      */
     fun deriveKeys(retailKeyHex: String): DerivedKeys? {
-        val key = retailKeyHex.hexToByteArray()
+        val key = with(HexUtils) { retailKeyHex.hexToByteArray() }
         if (key.size != 8) return null
         val aesKey = ByteArray(16) { key[it % 8] }
         val digest = SHA256Digest()
