@@ -43,6 +43,7 @@ import com.zeroui.kit.components.ManagedDialog
 import com.zeroui.kit.components.SegmentedTabs
 import com.zeroui.kit.components.Switch
 import com.zeroui.kit.components.SwitchPreference
+import cn.nfctoolbox.zeroui.update.MarkdownText
 import com.zeroui.kit.components.Text
 import com.zeroui.kit.components.TextButton
 import com.zeroui.kit.components.TextField
@@ -1018,7 +1019,10 @@ fun HelpKnowledgeScreen(viewModel: NfcToolboxViewModel) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     StatusPillBadge(text = art.categoryZh, active = true)
                     Text(art.titleZh, style = ZeroTheme.typography.title, fontWeight = FontWeight.Bold)
-                    Text(art.contentMarkdownZh, style = ZeroTheme.typography.caption)
+                    MarkdownText(
+                        markdown = art.contentMarkdownZh,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
                 }
             }
         }
