@@ -45,6 +45,7 @@ import com.google.zxing.BarcodeFormat
 import com.zeroui.kit.components.Badge
 import com.zeroui.kit.components.Button
 import com.zeroui.kit.components.ButtonVariant
+import androidx.compose.material3.LinearProgressIndicator
 import com.zeroui.kit.components.Card
 import com.zeroui.kit.components.Checkbox as KitCheckbox
 import com.zeroui.kit.components.HorizontalDivider
@@ -868,6 +869,52 @@ fun QrPreviewCard(
                 color = colors.contentMuted,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/**
+ * 读写进度卡片：展示当前/总量进度，带动画进度条与状态标签。
+ * 用于批量读写、密钥扫描等长耗时任务的实时进度反馈。
+ */
+@Composable
+fun AnimatedReadWriteProgressCard(
+    current: Int,
+    total: Int,
+    labelZh: String,
+    modifier: Modifier = Modifier
+) {
+    val colors = ZeroTheme.colors
+    val progress = if (total <= 0) 0f else (current.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+    Card(modifier = modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp, 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Start
+            ) {
+                if (total > 0 && current < total) {
+                    LoadingIndicator(color = colors.accent, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(
+                    text = labelZh,
+                    color = colors.content,
+                    style = ZeroTheme.typography.label,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier.fillMaxWidth(),
+                color = colors.accent,
+                trackColor = colors.outline.copy(alpha = 0.22f)
             )
         }
     }
