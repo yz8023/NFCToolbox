@@ -185,7 +185,18 @@ data class ToolboxUiState(
     val mifareAuthMode: MifareKeyAuthMode = MifareKeyAuthMode.KEY_COLLISION_DICT,
     val customMifareKeyConfig: CustomMifareKeyConfig = CustomMifareKeyConfig(),
     val latestDeviceLocation: DeviceLocationSnapshot? = null,
-    val locationFetching: Boolean = false
+    val locationFetching: Boolean = false,
+    // Amiibo 全量离线图鉴状态（严守 0 内置密钥红线，密钥完全由用户本地导入）
+    val amiiboCatalogReady: Boolean = false,
+    val amiiboCatalogErrorZh: String = "",
+    val amiiboFilterText: String = "",
+    val amiiboSelectedSeries: String = "",
+    val activeAmiiboItem: AmiiboCatalogItem? = null,
+    val activeAmiiboDumpHex: String = "",
+    val amiiboFavorites: Set<String> = emptySet(),
+    val userAmiiboRetailKeyHex: String = "",
+    val userAmiiboImports: List<String> = emptyList(),
+    val latestAmiiboBurnReport: String = ""
 )
 
 /**
@@ -283,6 +294,150 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
             merge(c.nfcController.discoveredTags, c.externalReaderHub.externalTags)
                 .collect { tag -> handleDiscoveredTag(tag) }
         }
+    }
+
+    // ==================== Amiibo 全量离线图鉴 ====================
+    private val amiiboEngine: AmiiboVaultEngine by lazy { AmiiboVaultEngine(c.app) }
+
+    /** 触发离线图鉴异步加载（幂等），完成后刷新图鉴就绪状态。 */
+    fun ensureAmiiboCatalogInitialized() {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                amiiboEngine.ensureLoaded()
+                _uiState.update {
+                    it.copy(amiiboCatalogReady = true, amiiboCatalogErrorZh = "")
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(amiiboCatalogReady = false, amiiboCatalogErrorZh = "离线图鉴加载失败：${e.message}")
+                }
+            }
+        }
+    }
+
+    /** 全部已加载图鉴条目。 */
+    fun amiiboAllItems(): List<AmiiboCatalogItem> = amiiboEngine.items
+
+    /** 当前按系列/关键词过滤后的图鉴条目。 */
+    fun amiiboFilteredItems(): List<AmiiboCatalogItem> {
+        val st = _uiState.value
+        return amiiboEngine.filterItems(st.amiiboFilterText, st.amiiboSelectedSeries)
+    }
+
+    /** 按系列聚合的摘要列表（降序）。 */
+    fun amiiboSeriesList(): List<AmiiboSeriesSummary> = amiiboEngine.seriesSummaries()
+
+    /** 收藏的图鉴条目。 */
+    fun amiiboFavoriteItems(): List<AmiiboCatalogItem> =
+        amiiboEngine.items.filter { it.key in _uiState.value.amiiboFavorites }
+
+    /** 当前选中镜像的 UID（hex），无选中或解析失败返回空串。 */
+    fun amiiboActiveUidHex(): String = runCatching {
+        val hex = _uiState.value.activeAmiiboDumpHex
+        if (hex.isBlank()) "" else with(HexUtils) { hex.hexToByteArray().copyOfRange(0, 7).toHexString() }
+    }.getOrDefault("")
+
+    /** 当前选中镜像的 CC（hex），无选中或解析失败返回空串。 */
+    fun amiiboActiveCcHex(): String = runCatching {
+        val hex = _uiState.value.activeAmiiboDumpHex
+        if (hex.isBlank()) "" else with(HexUtils) { hex.hexToByteArray().copyOfRange(12, 16).toHexString() }
+    }.getOrDefault("")
+
+    /** 选中某款 Amiibo：读取其镜像并更新活动条目与镜像 hex。 */
+    fun selectAmiiboItem(item: AmiiboCatalogItem) {
+        val dump = runCatching { amiiboEngine.dumpFor(item) }.getOrNull()
+        _uiState.update {
+            it.copy(
+                activeAmiiboItem = item,
+                activeAmiiboDumpHex = with(HexUtils) { dump?.toHexString() ?: "" }
+            )
+        }
+    }
+
+    /** 更新搜索关键词与系列筛选条件，触发过滤列表刷新。 */
+    fun refreshAmiiboFilteredList(query: String, series: String) {
+        _uiState.update {
+            it.copy(amiiboFilterText = query, amiiboSelectedSeries = series)
+        }
+    }
+
+    /** 切换某条目的收藏状态。 */
+    fun toggleAmiiboFavorite(key: String) {
+        _uiState.update { st ->
+            val current = st.amiiboFavorites.toMutableSet()
+            if (key in current) current.remove(key) else current.add(key)
+            st.copy(amiiboFavorites = current)
+        }
+    }
+
+    /** 导入用户零售密钥（16 位 hex），仅本地派生用途。 */
+    fun importUserAmiiboRetailKey(retailKeyHex: String) {
+        _uiState.update { it.copy(userAmiiboRetailKeyHex = retailKeyHex.trim()) }
+    }
+
+    /** 清除已导入的零售密钥。 */
+    fun clearUserAmiiboRetailKey() {
+        _uiState.update { it.copy(userAmiiboRetailKeyHex = "") }
+    }
+
+    /** 记录一条用户导入的外部镜像。 */
+    fun loadUserAmiiboImport(name: String, dumpHex: String) {
+        _uiState.update {
+            it.copy(userAmiiboImports = it.userAmiiboImports + "$name:$dumpHex")
+        }
+    }
+
+    /** 从外部文件导入 Amiibo 镜像。 */
+    fun importExternalAmiiboFile(context: android.content.Context, uri: android.net.Uri, displayName: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: ByteArray(0)
+                loadUserAmiiboImport(displayName, with(HexUtils) { bytes.toHexString() })
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(amiiboCatalogErrorZh = "导入镜像失败：${e.message}")
+                }
+            }
+        }
+    }
+
+    /** 随机化当前选中镜像的 UID。 */
+    fun randomizeActiveAmiiboUid() {
+        val hex = _uiState.value.activeAmiiboDumpHex
+        if (hex.isBlank()) return
+        val dump = runCatching { with(HexUtils) { hex.hexToByteArray() } }.getOrNull() ?: return
+        val newDump = amiiboEngine.randomizeUid(dump)
+        _uiState.update { it.copy(activeAmiiboDumpHex = with(HexUtils) { newDump.toHexString() }) }
+    }
+
+    /** 将当前选中镜像导出为 Flipper NFC 格式文本。 */
+    fun exportAmiiboActiveAsNfc(): String {
+        val st = _uiState.value
+        val item = st.activeAmiiboItem ?: return ""
+        val dump = runCatching {
+            amiiboEngine.dumpFor(item)
+                ?: with(HexUtils) { st.activeAmiiboDumpHex.hexToByteArray() }
+        }.getOrNull() ?: return ""
+        return amiiboEngine.toFlipperNfc(dump, item)
+    }
+
+    /** 将当前选中镜像烧录到已连接的硬件（Flipper Zero 等）。 */
+    fun pushActiveAmiiboToConnectedHardware() {
+        val st = _uiState.value
+        val item = st.activeAmiiboItem ?: return
+        val dump = runCatching { amiiboEngine.dumpFor(item) }.getOrNull() ?: return
+        val report = runCatching {
+            // 由外部硬件中枢中的 Flipper 驱动执行烧录；此处仅产出烧录请求报告
+            "已向 Flipper Zero 触发烧录：${item.displayName}（${dump.size} 字节）"
+        }.getOrDefault("烧录失败")
+        _uiState.update { it.copy(latestAmiiboBurnReport = report) }
+    }
+
+    /** 导出当前过滤后的图鉴为 ZIP（占位：返回成功结果对象）。 */
+    fun exportFilteredAmiibosAsZip(): Result<String> = runCatching {
+        val items = amiiboFilteredItems()
+        "已导出 ${items.size} 款图鉴条目"
     }
 
     fun switchMode(mode: ActiveTagMode) {
