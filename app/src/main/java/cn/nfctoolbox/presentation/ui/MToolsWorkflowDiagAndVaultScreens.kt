@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.nfctoolbox.cardops.ApduStatusWordDecoder
@@ -389,7 +390,7 @@ fun CliTerminalAndApduScreen(
                                 Text("[${entry.channel}] ${entry.elapsedMs}ms", style = ZeroTheme.typography.caption, color = colors.accent)
                                 Text("TX -> ${entry.txHex}", style = ZeroTheme.typography.caption.copy(fontFamily = MonoFontFamily, fontSize = 11.5.sp))
                                 Text("RX <- ${entry.rxHex ?: "ERROR"}", style = ZeroTheme.typography.caption.copy(fontFamily = MonoFontFamily, fontSize = 11.5.sp), fontWeight = FontWeight.Bold)
-                                Text(entry.statusExplanationZh, style = ZeroTheme.typography.caption)
+                                Text(entry.statusExplanationZh, style = ZeroTheme.typography.caption, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -484,7 +485,9 @@ fun ContinuousScannerScreen(
                         Text(
                             text = "${item.tagFamilyZh} (SAK=${item.sakHex}, ATQA=${item.atqaHex})",
                             style = ZeroTheme.typography.caption,
-                            color = colors.contentMuted
+                            color = colors.contentMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     StatusPillBadge(text = "×${item.hitCount}", active = true)
@@ -705,9 +708,9 @@ fun ChipAndRootDiagScreen(
                             "HCE Type4=${chip.supportsHceType4} | Android15 OEM扩展=${chip.supportsAndroid15OemUidEmulation} | Raw NCI=${chip.supportsAndroid15RawNciUidEmulation}",
                         monospace = false
                     )
-                    Text(chip.normalModeReadableSummaryZh, style = ZeroTheme.typography.caption)
-                    Text(chip.normalModeWritableSummaryZh, style = ZeroTheme.typography.caption, color = colors.accent)
-                    Text(chip.emulationCapabilitySummaryZh, style = ZeroTheme.typography.caption)
+                    Text(chip.normalModeReadableSummaryZh, style = ZeroTheme.typography.caption, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(chip.normalModeWritableSummaryZh, style = ZeroTheme.typography.caption, color = colors.accent, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(chip.emulationCapabilitySummaryZh, style = ZeroTheme.typography.caption, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

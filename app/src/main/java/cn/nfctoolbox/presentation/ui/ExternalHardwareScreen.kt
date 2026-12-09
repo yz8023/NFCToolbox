@@ -184,7 +184,9 @@ private fun ExternalReaderAndSlotsPane(
                             Text(
                                 text = "${dev.transportType.labelZh.substringBefore('(')} · 识别为 ${(overrideModel ?: dev.guessedModel).displayNameZh.substringBefore('(')}",
                                 style = ZeroTheme.typography.caption,
-                                color = colors.contentMuted
+                                color = colors.contentMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         ZeroActionChip(
@@ -354,7 +356,7 @@ private fun ExternalReaderAndSlotsPane(
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(m.displayNameZh, style = ZeroTheme.typography.label, fontWeight = FontWeight.Bold)
-                                Text(m.capabilitySummaryZh, style = ZeroTheme.typography.caption, color = colors.contentMuted)
+                                Text(m.capabilitySummaryZh, style = ZeroTheme.typography.caption, color = colors.contentMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -589,7 +591,9 @@ private fun PixlCustomProfileAndSolverPane(
                                 Text(prof.displayName, style = ZeroTheme.typography.label, fontWeight = FontWeight.Bold)
                                 Text(
                                     "${prof.protocolFamily.name} · ${prof.serialBaudRate}bps · Slots=${prof.maxHfSlots}",
-                                    style = ZeroTheme.typography.caption
+                                    style = ZeroTheme.typography.caption,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             IconButton(onClick = { viewModel.deleteUserCustomReaderProfile(prof.profileId) }) {
