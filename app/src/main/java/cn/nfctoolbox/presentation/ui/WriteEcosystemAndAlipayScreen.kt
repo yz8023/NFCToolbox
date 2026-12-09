@@ -1964,6 +1964,11 @@ private fun TagMaintenanceAndBatchSubScreen(
                             )
                         }
                     }
+                    AnimatedReadWriteProgressCard(
+                        current = batchState.successCount + batchState.failureCount,
+                        total = batchState.targetCount.coerceAtLeast(0),
+                        labelZh = "已处理 ${batchState.successCount + batchState.failureCount} 张 · 成功 ${batchState.successCount} · 失败 ${batchState.failureCount}"
+                    )
                 }
             }
         }
