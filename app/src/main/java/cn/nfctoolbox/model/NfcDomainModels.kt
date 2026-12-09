@@ -332,12 +332,23 @@ enum class SmartPosterAction(val code: Byte) {
     OPEN_FOR_EDITING(0x02)
 }
 
+/** M1 扇区 KeyA 命中状态（严守 0 内置密钥红线：仅描述是否命中用户已提供的密钥） */
+@Serializable
+enum class SectorKeyStatus { HIT, MISS, UNKNOWN }
+
+/** M1 扇区块读取状态 */
+@Serializable
+enum class SectorBlockReadStatus { SUCCESS, PARTIAL, FAILED, UNREAD }
+
 @Serializable
 data class MifareSectorData(
     val sectorIndex: Int,
     val blocks: List<String?>,
     val keyAHex: String? = null,
-    val keyBHex: String? = null
+    val keyBHex: String? = null,
+    val keyAStatus: SectorKeyStatus = SectorKeyStatus.UNKNOWN,
+    val keyBStatus: SectorKeyStatus = SectorKeyStatus.UNKNOWN,
+    val blockReadStatus: SectorBlockReadStatus = SectorBlockReadStatus.UNREAD
 )
 
 @Serializable

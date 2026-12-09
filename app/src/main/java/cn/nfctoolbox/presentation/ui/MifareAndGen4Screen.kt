@@ -24,6 +24,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.nfctoolbox.cardops.*
 import cn.nfctoolbox.model.MifareKeyAuthMode
+import cn.nfctoolbox.model.MifareSectorData
+import cn.nfctoolbox.model.SectorBlockReadStatus
+import cn.nfctoolbox.model.SectorKeyStatus
 import cn.nfctoolbox.presentation.ActiveTagMode
 import cn.nfctoolbox.presentation.NfcToolboxViewModel
 import cn.nfctoolbox.presentation.PendingValueBlockRequest
@@ -45,6 +48,7 @@ import com.zeroui.kit.components.SwitchPreference
 import com.zeroui.kit.components.Text
 import com.zeroui.kit.components.TextButton
 import com.zeroui.kit.components.TextField
+import com.zeroui.kit.theme.ZeroColors
 import com.zeroui.kit.theme.ZeroTheme
 
 @Composable
@@ -431,6 +435,7 @@ private fun MifareSectorWorkbenchPane(
                                 color = colors.contentMuted
                             )
                         }
+                        SectorKeyStatusMatrix(sector, colors)
                         sector.blocks.forEachIndexed { bIdx, blockHex ->
                             val absBlk = if (sector.sectorIndex < 32) sector.sectorIndex * 4 + bIdx
                             else 128 + (sector.sectorIndex - 32) * 16 + bIdx
@@ -1240,5 +1245,53 @@ fun Gen4UltimateGuiScreen(
                 }
             }
         }
+    }
+}
+
+/** 扇区密钥/读取状态矩阵：以三个状态胶囊直观展示 KeyA、KeyB 命中与块读取状态。 */
+@Composable
+fun SectorKeyStatusMatrix(sector: MifareSectorData, colors: ZeroColors) {
+    val keyAColor = when (sector.keyAStatus) {
+        SectorKeyStatus.HIT -> colors.success
+        SectorKeyStatus.MISS -> colors.danger
+        SectorKeyStatus.UNKNOWN -> colors.contentMuted
+    }
+    val keyBColor = when (sector.keyBStatus) {
+        SectorKeyStatus.HIT -> colors.success
+        SectorKeyStatus.MISS -> colors.danger
+        SectorKeyStatus.UNKNOWN -> colors.contentMuted
+    }
+    val readColor = when (sector.blockReadStatus) {
+        SectorBlockReadStatus.SUCCESS -> colors.success
+        SectorBlockReadStatus.PARTIAL -> colors.accent
+        SectorBlockReadStatus.FAILED -> colors.danger
+        SectorBlockReadStatus.UNREAD -> colors.contentMuted
+    }
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(start = 4.dp)
+    ) {
+        StatusMatrixPill("KeyA", sector.keyAStatus.name, keyAColor, colors)
+        StatusMatrixPill("KeyB", sector.keyBStatus.name, keyBColor, colors)
+        StatusMatrixPill("读取", sector.blockReadStatus.name, readColor, colors)
+    }
+}
+
+/** 状态矩阵中的单个状态胶囊。 */
+@Composable
+private fun StatusMatrixPill(label: String, status: String, color: androidx.compose.ui.graphics.Color, colors: ZeroColors) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .background(color.copy(alpha = 0.16f))
+            .padding(4.dp)
+    ) {
+        Text(
+            text = "$label $status",
+            style = ZeroTheme.typography.caption,
+            color = color,
+            fontWeight = FontWeight.Medium
+        )
     }
 }
