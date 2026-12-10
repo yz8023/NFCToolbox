@@ -1,0 +1,7 @@
+<resources>
+    <color name="ic_launcher_background">#0D47A1</color>
+    <color name="ic_launcher_bg_galaxy">#311B92</color>
+    <color name="ic_launcher_bg_coral">#BF360C</color>
+    <color name="ic_launcher_bg_aurora">#00695C</color>
+    <color name="ic_launcher_bg_onyx">#14181F</color>
+</resources>
