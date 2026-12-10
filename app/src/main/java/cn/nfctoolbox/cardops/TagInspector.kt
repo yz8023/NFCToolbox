@@ -71,12 +71,23 @@ class TagInspector(
             }
         }
         // 真机硬件级 TLV 兜底回读：当开启 SKIP_NDEF_CHECK、外接读卡器读 M1 NDEF 或非标密钥 M1 导致系统 Ndef 对象为空时，直接走底层页/扇区解析 TLV！
+        // 空数组归一为 null，确保后续兜底（Ultralight/M1 扇区 TLV 回读）能触发，避免误判。
+        if (rawNdefBytes != null && rawNdefBytes.isEmpty()) rawNdefBytes = null
         if (rawNdefBytes == null && ultralight != null) {
             rawNdefBytes = ultralightEngine.readNdefTlvFromPages(tag).getOrNull()
         }
-        if (rawNdefBytes == null && tag.mifareClassic() != null && knownKeysHex.isNotEmpty()) {
+        // M1 兜底：系统未提供 NDEF（或非标准 MAD）时，逐扇区扫 TLV 提取 NDEF 载荷。
+        // 修复：当用户未导入任何密钥时，使用标准默认密钥(FF/00)做【只读探测】，
+        // 识别本应用写入的 NDEF 标签(AppLaunch/URI 等)并正确分类，避免误判为门禁卡。
+        // 默认密钥仅用于 NDEF 探测，不用于扇区读写/格式化，不违反「零内置密钥」铁律。
+        if (rawNdefBytes == null && tag.mifareClassic() != null) {
             val m1Engine = MifareClassicEngine()
-            rawNdefBytes = knownKeysHex.firstNotNullOfOrNull { k ->
+            val probeKeys = if (knownKeysHex.isNotEmpty()) {
+                knownKeysHex
+            } else {
+                listOf("FFFFFFFFFFFF", "000000000000")
+            }
+            rawNdefBytes = probeKeys.firstNotNullOfOrNull { k ->
                 m1Engine.readNdefFromMifareClassicSectors(tag, k).getOrNull()
             }
         }

@@ -31,6 +31,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.nfctoolbox.data.CardProductClassifier
 import cn.nfctoolbox.data.EmulationCardSlotEntity
+import cn.nfctoolbox.domain.DumpByteSyntaxHighlighter
+import cn.nfctoolbox.domain.HighlightedByteSpan
+import cn.nfctoolbox.external.HardwareEmulatorSlotInfo
+import cn.nfctoolbox.external.LfIdCardScanResult
+import cn.nfctoolbox.model.MifareCardDump
 import cn.nfctoolbox.model.NdefRecordModel
 import cn.nfctoolbox.model.SignatureVerifyStatus
 import cn.nfctoolbox.model.TagInspectionReport
@@ -66,18 +71,12 @@ fun DashboardReadEmulateScreen(
     onSwitchTab: (MainNavTab) -> Unit
 ) {
     val context = LocalContext.current
-    val slots by viewModel.emulationSlots.collectAsState()
-    val hceWrites by viewModel.hceReceivedVirtualWrites.collectAsState()
-    val hceApduLogs by viewModel.hceApduTraceLogs.collectAsState()
-    val readerPausedForEmulation by viewModel.readerPausedForEmulation.collectAsState()
-    val rfField by viewModel.externalRfFieldState.collectAsState()
     val extReader by viewModel.connectedExternalReader.collectAsState()
+    val hwSlots by viewModel.externalHardwareSlots.collectAsState()
 
     var showBindAliasDialog by remember { mutableStateOf(false) }
     var showDecryptCapsuleDialog by remember { mutableStateOf<NdefRecordModel.ExternalType?>(null) }
     var showRawJsonDialog by remember { mutableStateOf(false) }
-    var showReverseSurfaceDialog by remember { mutableStateOf(false) }
-    var virtualWritableMode by remember { mutableStateOf(CardEmulationHceService.allowExternalWrite) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -162,83 +161,36 @@ fun DashboardReadEmulateScreen(
             }
         }
 
-        item {
-            LiveEmulationStripCard(
-                slots = slots,
-                runMode = uiState.emulationRunMode,
-                readerPausedForEmulation = readerPausedForEmulation,
-                activeTier = uiState.activeEmulationTier,
-                rfFieldOn = rfField.fieldOn,
-                rfFieldCount = rfField.totalFieldOnCount,
-                hceApduLogs = hceApduLogs,
-                virtualWritableMode = virtualWritableMode,
-                receivedVirtualCount = hceWrites.size,
-                onSelectRunMode = { mode -> viewModel.setEmulationRunMode(mode) },
-                onReplaySlot = { slot, runNow -> viewModel.replayEmulationSlotLocally(context, slot, runNow) },
-                onEmulateSlot = { slot -> viewModel.activateEmulationCardSlot(context, slot, CardEmulationRunMode.TAG_EMULATION) },
-                onStopEmulation = { viewModel.stopAllEmulationAndRestoreDefault() },
-                onClearHceLogs = { viewModel.clearHceApduTraceLogs() },
-                onDeleteSlot = { id -> viewModel.deleteEmulationCardSlot(id) },
-                onToggleVirtualTarget = { enabled ->
-                    virtualWritableMode = enabled
-                    viewModel.setHceVirtualWritableTagMode(enabled)
-                },
-                onOpenChipDiag = { onOpenSubTool(SubToolRoute.CHIP_AND_ROOT_DIAG) }
-            )
-        }
-
-        if (hceWrites.isNotEmpty()) {
+        // —— 扇区内容与彩色字节可视化（真实读取结果）——
+        uiState.latestReport?.let { rep ->
             item {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SectionHeader(
-                            title = "虚拟空白靶卡抓包记录 (${hceWrites.size} 条)",
-                            subtitle = "已拦截并解析外部设备发来的 00 D6 UPDATE BINARY NDEF 载荷",
-                            icon = Icons.Outlined.WifiTethering
-                        )
-                        hceWrites.forEachIndexed { idx, rec ->
-                            CopyableParamRow(
-                                label = "抓包 #${idx + 1} · ${rec.categoryTitleZh}",
-                                value = rec.summaryZh,
-                                monospace = false
-                            )
-                        }
-                    }
-                }
+                SectorContentHexSection(
+                    report = rep,
+                    dump = uiState.latestDump
+                )
             }
         }
 
+        // —— 写入外接设备卡槽（PCR532 等：2 槽 × 8 位 = 16 卡位）——
         item {
-            QuickToolsGridCard(
-                onOpenSubTool = onOpenSubTool,
-                onSwitchTab = onSwitchTab,
-                onStartClone = { viewModel.switchMode(ActiveTagMode.COPY_READ_SOURCE) },
-                onStartRfBenchmark = { viewModel.switchMode(ActiveTagMode.RF_STABILITY_BENCHMARK) },
-                onOpenReverseNumber = { showReverseSurfaceDialog = true }
+            DeviceSlotWriteSection(
+                extConnected = extReader.connected,
+                extName = extReader.deviceName,
+                extModelName = extReader.model?.displayNameZh ?: extReader.deviceName,
+                hwSlots = hwSlots,
+                report = uiState.latestReport,
+                dump = uiState.latestDump,
+                lfId = uiState.latestLfIdScanResult,
+                statusBannerZh = uiState.statusBannerZh,
+                onUploadDump = { slotIdx -> viewModel.uploadDumpToExternalHardwareSlot(slotIdx) },
+                onUploadLfId = { slotIdx ->
+                    uiState.latestLfIdScanResult?.let {
+                        viewModel.uploadLfIdToExternalHardwareSlot(slotIdx, it.idHex)
+                    }
+                }
             )
         }
 
-        uiState.latestRfBenchmark?.let { bench ->
-            item {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SectionHeader(
-                            title = "天线甜区与射频耦合压测报告",
-                            subtitle = bench.signalGradeZh,
-                            icon = Icons.Outlined.Speed
-                        )
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            StatusPillBadge(text = "成功率 ${bench.successRatePercent}% (${bench.successRounds}/${bench.totalRounds})", active = true)
-                            StatusPillBadge(text = "平均 ${"%.1f".format(bench.avgLatencyMs)}ms", active = true)
-                            StatusPillBadge(text = "${bench.minLatencyMs}~${bench.maxLatencyMs}ms", active = false)
-                        }
-                    }
-                }
-            }
-        }
     }
 
     if (showBindAliasDialog && uiState.latestReport != null) {
@@ -355,81 +307,6 @@ fun DashboardReadEmulateScreen(
         }
     }
 
-    if (showReverseSurfaceDialog) {
-        var surfaceInput by remember { mutableStateOf("") }
-        val candidates = remember(surfaceInput) {
-            if (surfaceInput.trim().length >= 4) viewModel.reverseAccessCardSurfaceNumber(surfaceInput.trim())
-            else emptyList()
-        }
-        val colors = ZeroTheme.colors
-        ManagedDialog(
-            onDismiss = { showReverseSurfaceDialog = false },
-            title = "卡面喷码 <-> 物理 4B UID 反推"
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    "原卡遗失仅知卡面 10 位十进制 (8H10D) 或韦根 26 区号,卡号 (如 123,45678) 时，一键反推 4 字节物理 UID 与 BCC：",
-                    style = ZeroTheme.typography.caption,
-                    color = colors.contentMuted
-                )
-                TextField(
-                    value = surfaceInput,
-                    onValueChange = { surfaceInput = it },
-                    label = "输入卡面喷码 (如 2018915346 或 100,12345)",
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                candidates.forEach { cand ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(colors.outline.copy(alpha = 0.22f))
-                            .padding(10.dp)
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(cand.ruleDescriptionZh, style = ZeroTheme.typography.label, fontWeight = FontWeight.Bold)
-                            Text(
-                                "UID: ${cand.uid4Hex}  |  BCC: ${cand.bccHex}",
-                                style = ZeroTheme.typography.body.copy(fontFamily = MonoFontFamily),
-                                fontSize = 13.sp
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                TextButton(
-                                    text = "设为 CUID 待写卡号",
-                                    onClick = {
-                                        close {
-                                            viewModel.configurePendingMagicUid(cand.uid4Hex)
-                                            showReverseSurfaceDialog = false
-                                        }
-                                    },
-                                    variant = ButtonVariant.Primary,
-                                    minHeight = 32.dp,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                TextButton(
-                                    text = "存入模拟卡包",
-                                    onClick = {
-                                        close {
-                                            viewModel.saveEmulationCardSlot("喷码反推_${cand.uid4Hex.takeLast(4)}", cand.uid4Hex)
-                                            showReverseSurfaceDialog = false
-                                        }
-                                    },
-                                    minHeight = 32.dp,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-                    }
-                }
-                TextButton(
-                    text = "完成",
-                    onClick = { close { showReverseSurfaceDialog = false } },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-    }
 }
 
 @Composable
@@ -621,6 +498,9 @@ private fun InspectedCardSemanticFirstSection(
                 }
             }
         )
+
+        // 真实卡型与读写能力：明确展示芯片真实类型（非猜测）及可读/可写状态
+        CardIdentityAndCapabilitySection(report = report)
 
         activeAlipayInfo?.let { alipayInfo ->
             Card(modifier = Modifier.fillMaxWidth()) {
@@ -1042,7 +922,7 @@ private fun SemanticRecordActionItem(
 }
 
 @Composable
-private fun QuickToolsGridCard(
+fun QuickToolsGridCard(
     onOpenSubTool: (SubToolRoute) -> Unit,
     onSwitchTab: (MainNavTab) -> Unit,
     onStartClone: () -> Unit,
@@ -1125,7 +1005,7 @@ private fun QuickToolsGridCard(
 }
 
 @Composable
-private fun QuickEntryTile(
+fun QuickEntryTile(
     modifier: Modifier = Modifier,
     title: String,
     subtitle: String,
@@ -1168,7 +1048,7 @@ private fun QuickEntryTile(
 }
 
 @Composable
-private fun LiveEmulationStripCard(
+fun LiveEmulationStripCard(
     slots: List<EmulationCardSlotEntity>,
     runMode: CardEmulationRunMode,
     readerPausedForEmulation: Boolean,
@@ -1411,6 +1291,512 @@ private fun LiveEmulationStripCard(
                 insideMargin = PaddingValues(vertical = 4.dp)
             )
         }
+    }
+}
+
+// ============================================================
+// 读取页：真实卡型与读写能力
+// ============================================================
+
+@Composable
+private fun CapabilityBadge(text: String, color: Color, active: Boolean) {
+    val colors = ZeroTheme.colors
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50.dp))
+            .background(color.copy(alpha = if (active) 0.20f else 0.08f))
+            .border(1.dp, color.copy(alpha = 0.55f), RoundedCornerShape(50.dp))
+            .padding(horizontal = 8.dp, vertical = 3.dp)
+    ) {
+        Text(
+            text = text,
+            style = ZeroTheme.typography.caption,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (active) color else colors.contentMuted
+        )
+    }
+}
+
+@Composable
+private fun CardIdentityAndCapabilitySection(report: TagInspectionReport) {
+    val colors = ZeroTheme.colors
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Contactless, contentDescription = null, tint = colors.accent)
+                Spacer(Modifier.width(6.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("真实卡型与读写能力", style = ZeroTheme.typography.label, fontWeight = FontWeight.Bold)
+                    Text(
+                        "依据芯片应答 ATQA/SAK/ATS 与厂商出厂数据判定，非猜测",
+                        style = ZeroTheme.typography.caption,
+                        color = colors.contentMuted
+                    )
+                }
+            }
+
+            Row(verticalAlignment = Alignment.Top) {
+                Text("真实卡型", style = ZeroTheme.typography.caption, color = colors.contentMuted, modifier = Modifier.width(62.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(report.tagFamily.displayNameZh, style = ZeroTheme.typography.title, fontWeight = FontWeight.Bold, color = colors.content)
+                    if (report.cardModelDetailZh.isNotBlank()) {
+                        Text(report.cardModelDetailZh, style = ZeroTheme.typography.caption, color = colors.contentMuted)
+                    }
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("读写能力", style = ZeroTheme.typography.caption, color = colors.contentMuted, modifier = Modifier.width(62.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CapabilityBadge("可读", colors.success, report.isReadable)
+                    CapabilityBadge("可写", colors.accent, report.isWritable)
+                    CapabilityBadge("只读锁死", colors.danger, report.isReadOnlyLocked)
+                    CapabilityBadge("空卡", colors.contentMuted, report.isEmptyCard)
+                    CapabilityBadge("NDEF", colors.accentContainer, report.isNdefFormatted)
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("UID", style = ZeroTheme.typography.caption, color = colors.contentMuted, modifier = Modifier.width(62.dp))
+                Text(report.uidColonHex, style = ZeroTheme.typography.body.copy(fontFamily = MonoFontFamily), color = colors.content, fontSize = 13.sp)
+            }
+            if (report.manufacturerNameZh.isNotBlank()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("厂商", style = ZeroTheme.typography.caption, color = colors.contentMuted, modifier = Modifier.width(62.dp))
+                    Text(report.manufacturerNameZh, style = ZeroTheme.typography.caption, color = colors.content)
+                }
+            }
+            if (report.readableRegionsZh.isNotBlank() || report.writableRegionsZh.isNotBlank()) {
+                Row(verticalAlignment = Alignment.Top) {
+                    Text("范围", style = ZeroTheme.typography.caption, color = colors.contentMuted, modifier = Modifier.width(62.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        if (report.readableRegionsZh.isNotBlank())
+                            Text(report.readableRegionsZh, style = ZeroTheme.typography.caption, color = colors.content)
+                        if (report.writableRegionsZh.isNotBlank())
+                            Text(report.writableRegionsZh, style = ZeroTheme.typography.caption, color = colors.content)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================
+// 读取页：扇区内容与彩色字节可视化（LazyColumn 优化，避免卡顿）
+// ============================================================
+
+@Composable
+private fun SectorContentHexSection(report: TagInspectionReport, dump: MifareCardDump?) {
+    val colors = ZeroTheme.colors
+    val dumpSectors = dump?.sectors
+    val hasMifare = report.sectorAuthSummaries.isNotEmpty() || dumpSectors != null
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(12.dp)) {
+            SectionHeader(
+                title = "扇区内容与字节可视化",
+                subtitle = when {
+                    dumpSectors != null -> "${dumpSectors.size} 扇区 · 每块 16 字节按语义着色（小方块）"
+                    report.sectorAuthSummaries.isNotEmpty() -> "扇区认证拓扑（执行全扇区转储后显示彩色字节）"
+                    else -> "该卡型内存映射概览"
+                },
+                icon = Icons.Outlined.Memory
+            )
+
+            if (!hasMifare) {
+                val mem = report.memoryInfo
+                CopyableParamRow("总容量", "${mem.totalBytes} 字节")
+                CopyableParamRow("可用容量", "${mem.usableBytes} 字节")
+                CopyableParamRow("已用", "${mem.usedBytes} 字节")
+                CopyableParamRow("剩余", "${mem.freeBytes} 字节")
+                if (mem.sectorCount > 0) CopyableParamRow("扇区数", "${mem.sectorCount}")
+                if (mem.blockOrPageCount > 0) CopyableParamRow("块/页数", "${mem.blockOrPageCount}")
+                return@Column
+            }
+
+            if (report.sectorAuthSummaries.isNotEmpty()) {
+                val readableCnt = report.sectorAuthSummaries.count { it.readable }
+                Text(
+                    "扇区认证：$readableCnt / ${report.sectorAuthSummaries.size} 扇区可读 · 颜色含义见下方字节块",
+                    style = ZeroTheme.typography.caption,
+                    color = colors.contentMuted
+                )
+                report.sectorAuthSummaries.chunked(4).forEach { rowSecs ->
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        rowSecs.forEach { sec ->
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(colors.outline.copy(alpha = 0.18f))
+                                    .padding(6.dp)
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text("S${sec.sectorIndex}", style = ZeroTheme.typography.label, fontWeight = FontWeight.Bold, color = colors.content, fontSize = 11.sp)
+                                        Spacer(Modifier.weight(1f))
+                                        CapabilityBadge("读", colors.success, sec.readable)
+                                        CapabilityBadge("写", colors.accent, sec.writableDataBlocks)
+                                    }
+                                    if (sec.accessDescriptionZh.isNotBlank()) {
+                                        Text(sec.accessDescriptionZh, style = ZeroTheme.typography.caption, color = colors.contentMuted, fontSize = 9.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (dumpSectors != null) {
+                Text("字节块可视化（小方块按字节语义着色）", style = ZeroTheme.typography.label, fontWeight = FontWeight.Bold, color = colors.content)
+                // 用 LazyColumn + 限定高度渲染大量字节块，避免一次性组合造成卡顿与无限高度测量
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 720.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    dumpSectors.forEachIndexed { secIdx, sec ->
+                        item(key = "sec_$secIdx") {
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text("扇区 ${sec.sectorIndex}（${sec.blocks.size} 块）", style = ZeroTheme.typography.caption, color = colors.contentMuted, fontSize = 11.sp)
+                                sec.blocks.forEachIndexed { blkIdx, blockHex ->
+                                    val spans: List<HighlightedByteSpan> = remember(sec.sectorIndex, blkIdx, blockHex, report.uidByteLength) {
+                                        blockHex?.let {
+                                            DumpByteSyntaxHighlighter.highlightMifareBlock(sec.sectorIndex, blkIdx, 4, it, report.uidByteLength)
+                                        } ?: emptyList()
+                                    }
+                                    HighlightedHexBlockRow(
+                                        blockLabel = "B$blkIdx",
+                                        spans = spans,
+                                        rawHexFallback = blockHex
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Text("提示：前往「M1与魔术卡」页执行全扇区转储后，此处将展示每块彩色字节可视化。", style = ZeroTheme.typography.caption, color = colors.contentMuted, fontSize = 10.sp)
+            }
+        }
+    }
+}
+
+// ============================================================
+// 读取页：写入外接设备卡槽（2 槽 × 8 位 = 16 卡位）
+// ============================================================
+
+@Composable
+private fun DeviceSlotCell(
+    modifier: Modifier,
+    flatIndex: Int,
+    slot: HardwareEmulatorSlotInfo?,
+    hasCard: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = ZeroTheme.colors
+    val occupied = slot != null
+    Box(
+        modifier = modifier
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (occupied) colors.accentContainer else colors.outline.copy(alpha = 0.16f))
+            .then(if (hasCard && !occupied) Modifier.clickable { onClick() } else Modifier)
+            .padding(4.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("#$flatIndex", style = ZeroTheme.typography.caption, fontWeight = FontWeight.Bold, fontSize = 11.sp,
+                color = if (occupied) colors.onAccentContainer else colors.contentMuted)
+            if (occupied) {
+                Text(slot.hfNickname.take(6).ifBlank { "已存" }, style = ZeroTheme.typography.caption, fontSize = 8.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = colors.onAccentContainer)
+            } else if (hasCard) {
+                Text("写入", style = ZeroTheme.typography.caption, fontSize = 9.sp, color = colors.accent)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeviceSlotWriteSection(
+    extConnected: Boolean,
+    extName: String,
+    extModelName: String,
+    hwSlots: List<HardwareEmulatorSlotInfo>,
+    report: TagInspectionReport?,
+    dump: MifareCardDump?,
+    lfId: LfIdCardScanResult?,
+    statusBannerZh: String,
+    onUploadDump: (Int) -> Unit,
+    onUploadLfId: (Int) -> Unit
+) {
+    val colors = ZeroTheme.colors
+    val context = LocalContext.current
+    val hasReadableCard = report != null || lfId != null
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(12.dp)) {
+            SectionHeader(
+                title = "写入外接设备卡槽",
+                subtitle = if (extConnected) "已连接 $extModelName · 2 槽 × 8 位 = 16 卡位" else "未连接外接设备（PCR532 / 变色龙 / 熊猫等）",
+                icon = Icons.Outlined.Usb
+            )
+
+            // 内联状态反馈：解决"写入卡槽无反应"——直接在区块内显示写入进度与结果
+            if (statusBannerZh.isNotBlank() && (statusBannerZh.contains("卡槽") || statusBannerZh.contains("写入") || statusBannerZh.contains("失败") || statusBannerZh.contains("请先"))) {
+                AccentBanner(
+                    text = statusBannerZh,
+                    danger = statusBannerZh.contains("失败") || statusBannerZh.contains("请先"),
+                    compact = true
+                )
+            }
+
+            if (hasReadableCard) {
+                val curDesc = when {
+                    lfId != null -> "低频 ID 卡 ${lfId.idHex}"
+                    report != null -> "${report.tagFamily.displayNameZh} · ${report.uidColonHex}"
+                    else -> ""
+                }
+                AccentBanner(text = "当前读取的卡：$curDesc · 点击下方空卡位即可写入设备", compact = true)
+            } else {
+                Text("读取一张卡片后，可将其写入已连接外设的卡槽。", style = ZeroTheme.typography.caption, color = colors.contentMuted)
+            }
+
+            if (!extConnected) {
+                AccentBanner(text = "请先在「外设与专业」页连接 PCR532 / 变色龙 / 熊猫等外接设备。", danger = true, compact = true)
+                return@Column
+            }
+            if (!hasReadableCard) {
+                Text("暂无可写入的已读卡片，请先贴卡读取。", style = ZeroTheme.typography.caption, color = colors.contentMuted)
+            }
+
+            val occupied = remember(hwSlots) { hwSlots.associateBy { it.slotIndex1Based } }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                listOf(1, 2).forEach { slotGroup ->
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("卡槽 $slotGroup", style = ZeroTheme.typography.label, fontWeight = FontWeight.Bold, color = colors.content)
+                            Spacer(Modifier.width(8.dp))
+                            Text("8 卡位", style = ZeroTheme.typography.caption, color = colors.contentMuted)
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            (1..8).forEach { pos ->
+                                val flatIdx = (slotGroup - 1) * 8 + pos
+                                DeviceSlotCell(
+                                    modifier = Modifier.weight(1f),
+                                    flatIndex = flatIdx,
+                                    slot = occupied[flatIdx],
+                                    hasCard = hasReadableCard,
+                                    onClick = {
+                                        if (lfId != null) onUploadLfId(flatIdx)
+                                        else if (report != null) onUploadDump(flatIdx)
+                                        else Toast.makeText(context, "暂无可写入的已读卡片", Toast.LENGTH_SHORT).show()
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Text("提示：PCR532 槽位写入为其专有协议，若写入失败请确认设备固件支持该指令。", style = ZeroTheme.typography.caption, color = colors.contentMuted, fontSize = 9.sp)
+        }
+    }
+}
+
+// ============================================================
+// 喷码反推对话框（从读取页迁移至仿真工具面板复用）
+// ============================================================
+
+@Composable
+fun ReverseSurfaceDialog(
+    viewModel: NfcToolboxViewModel,
+    onDismiss: () -> Unit
+) {
+    var surfaceInput by remember { mutableStateOf("") }
+    val candidates = remember(surfaceInput) {
+        if (surfaceInput.trim().length >= 4) viewModel.reverseAccessCardSurfaceNumber(surfaceInput.trim())
+        else emptyList()
+    }
+    val colors = ZeroTheme.colors
+    ManagedDialog(
+        onDismiss = onDismiss,
+        title = "卡面喷码 <-> 物理 4B UID 反推"
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                "原卡遗失仅知卡面 10 位十进制 (8H10D) 或韦根 26 区号,卡号 (如 123,45678) 时，一键反推 4 字节物理 UID 与 BCC：",
+                style = ZeroTheme.typography.caption,
+                color = colors.contentMuted
+            )
+            TextField(
+                value = surfaceInput,
+                onValueChange = { surfaceInput = it },
+                label = "输入卡面喷码 (如 2018915346 或 100,12345)",
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            candidates.forEach { cand ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.outline.copy(alpha = 0.22f))
+                        .padding(10.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(cand.ruleDescriptionZh, style = ZeroTheme.typography.label, fontWeight = FontWeight.Bold)
+                        Text(
+                            "UID: ${cand.uid4Hex}  |  BCC: ${cand.bccHex}",
+                            style = ZeroTheme.typography.body.copy(fontFamily = MonoFontFamily),
+                            fontSize = 13.sp
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(
+                                text = "设为 CUID 待写卡号",
+                                onClick = {
+                                    close {
+                                        viewModel.configurePendingMagicUid(cand.uid4Hex)
+                                        onDismiss()
+                                    }
+                                },
+                                variant = ButtonVariant.Primary,
+                                minHeight = 32.dp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                text = "存入模拟卡包",
+                                onClick = {
+                                    close {
+                                        viewModel.saveEmulationCardSlot("喷码反推_${cand.uid4Hex.takeLast(4)}", cand.uid4Hex)
+                                        onDismiss()
+                                    }
+                                },
+                                minHeight = 32.dp,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+            TextButton(
+                text = "完成",
+                onClick = { close { onDismiss() } },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+// ============================================================
+// 仿真与工具面板（迁移自读取页，承载于「外设与专业」页签）
+// ============================================================
+
+@Composable
+fun EmulationAndToolsPane(
+    viewModel: NfcToolboxViewModel,
+    uiState: ToolboxUiState,
+    onOpenSubTool: (SubToolRoute) -> Unit,
+    onSwitchTab: (MainNavTab) -> Unit
+) {
+    val context = LocalContext.current
+    val slots by viewModel.emulationSlots.collectAsState()
+    val hceWrites by viewModel.hceReceivedVirtualWrites.collectAsState()
+    val hceApduLogs by viewModel.hceApduTraceLogs.collectAsState()
+    val readerPausedForEmulation by viewModel.readerPausedForEmulation.collectAsState()
+    val rfField by viewModel.externalRfFieldState.collectAsState()
+    var virtualWritableMode by remember { mutableStateOf(CardEmulationHceService.allowExternalWrite) }
+    var showReverseSurfaceDialog by remember { mutableStateOf(false) }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            LiveEmulationStripCard(
+                slots = slots,
+                runMode = uiState.emulationRunMode,
+                readerPausedForEmulation = readerPausedForEmulation,
+                activeTier = uiState.activeEmulationTier,
+                rfFieldOn = rfField.fieldOn,
+                rfFieldCount = rfField.totalFieldOnCount,
+                hceApduLogs = hceApduLogs,
+                virtualWritableMode = virtualWritableMode,
+                receivedVirtualCount = hceWrites.size,
+                onSelectRunMode = { mode -> viewModel.setEmulationRunMode(mode) },
+                onReplaySlot = { slot, runNow -> viewModel.replayEmulationSlotLocally(context, slot, runNow) },
+                onEmulateSlot = { slot -> viewModel.activateEmulationCardSlot(context, slot, CardEmulationRunMode.TAG_EMULATION) },
+                onStopEmulation = { viewModel.stopAllEmulationAndRestoreDefault() },
+                onClearHceLogs = { viewModel.clearHceApduTraceLogs() },
+                onDeleteSlot = { id -> viewModel.deleteEmulationCardSlot(id) },
+                onToggleVirtualTarget = { enabled ->
+                    virtualWritableMode = enabled
+                    viewModel.setHceVirtualWritableTagMode(enabled)
+                },
+                onOpenChipDiag = { onOpenSubTool(SubToolRoute.CHIP_AND_ROOT_DIAG) }
+            )
+        }
+
+        if (hceWrites.isNotEmpty()) {
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SectionHeader(
+                            title = "虚拟空白靶卡抓包记录 (${hceWrites.size} 条)",
+                            subtitle = "已拦截并解析外部设备发来的 00 D6 UPDATE BINARY NDEF 载荷",
+                            icon = Icons.Outlined.WifiTethering
+                        )
+                        hceWrites.forEachIndexed { idx, rec ->
+                            CopyableParamRow(
+                                label = "抓包 #${idx + 1} · ${rec.categoryTitleZh}",
+                                value = rec.summaryZh,
+                                monospace = false
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            QuickToolsGridCard(
+                onOpenSubTool = onOpenSubTool,
+                onSwitchTab = onSwitchTab,
+                onStartClone = { viewModel.switchMode(ActiveTagMode.COPY_READ_SOURCE) },
+                onStartRfBenchmark = { viewModel.switchMode(ActiveTagMode.RF_STABILITY_BENCHMARK) },
+                onOpenReverseNumber = { showReverseSurfaceDialog = true }
+            )
+        }
+
+        uiState.latestRfBenchmark?.let { bench ->
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SectionHeader(
+                            title = "天线甜区与射频耦合压测报告",
+                            subtitle = bench.signalGradeZh,
+                            icon = Icons.Outlined.Speed
+                        )
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            StatusPillBadge(text = "成功率 ${bench.successRatePercent}% (${bench.successRounds}/${bench.totalRounds})", active = true)
+                            StatusPillBadge(text = "平均 ${"%.1f".format(bench.avgLatencyMs)}ms", active = true)
+                            StatusPillBadge(text = "${bench.minLatencyMs}~${bench.maxLatencyMs}ms", active = false)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showReverseSurfaceDialog) {
+        ReverseSurfaceDialog(viewModel = viewModel, onDismiss = { showReverseSurfaceDialog = false })
     }
 }
 

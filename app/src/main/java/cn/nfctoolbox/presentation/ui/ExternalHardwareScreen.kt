@@ -46,9 +46,10 @@ import com.zeroui.kit.theme.ZeroTheme
 fun ExternalHardwareAndSystemScreen(
     viewModel: NfcToolboxViewModel,
     uiState: ToolboxUiState,
-    onOpenSubTool: (SubToolRoute) -> Unit
+    onOpenSubTool: (SubToolRoute) -> Unit,
+    onSwitchTab: (MainNavTab) -> Unit
 ) {
-    var subTab by remember { mutableIntStateOf(0) } // 0=外设连接&变色龙槽, 1=Pixl.js&自定义机组&算密桥接, 2=系统导航&保险箱&专家设置
+    var subTab by remember { mutableIntStateOf(0) } // 0=外设连接&变色龙槽, 1=Pixl.js&自定义机组&算密桥接, 2=系统导航&保险箱&专家设置, 3=仿真·工具·压测
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -57,7 +58,7 @@ fun ExternalHardwareAndSystemScreen(
                 .padding(horizontal = 14.dp, vertical = 6.dp)
         ) {
             SegmentedTabs(
-                labels = listOf("外设连接·卡槽", "Pixl·机组·算密", "专业专题索引"),
+                labels = listOf("外设连接·卡槽", "Pixl·机组·算密", "专业专题索引", "仿真·工具·压测"),
                 selectedIndex = subTab,
                 onSelected = { subTab = it },
                 modifier = Modifier.fillMaxWidth()
@@ -68,6 +69,7 @@ fun ExternalHardwareAndSystemScreen(
             0 -> ExternalReaderAndSlotsPane(viewModel, uiState)
             1 -> PixlCustomProfileAndSolverPane(viewModel, uiState)
             2 -> SystemHubOverviewPane(viewModel, uiState, onOpenSubTool)
+            3 -> EmulationAndToolsPane(viewModel, uiState, onOpenSubTool, onSwitchTab)
         }
     }
 }
