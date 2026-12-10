@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Chameleon Ultra / Lite & 熊猫3代Ultra (Open-source VID:PID 0x6868:0x8686) -->
+    <usb-device vendor-id="26728" product-id="34438" />
+    <!-- ChameleonMini / RevE / RevG 经典变色龙 (0x16D0:0x04B2) -->
+    <usb-device vendor-id="5840" product-id="1202" />
+    <!-- Proxmark3 / 熊猫3代Ultra PM3 模式 (0x9AC4:0x4B8F & 0x2D2D:0x504D) -->
+    <usb-device vendor-id="39620" product-id="19343" />
+    <usb-device vendor-id="11565" product-id="20557" />
+    <!-- ACS ACR122U / ACR1252U / ACR1552U / 654 CCID 智能卡读写器 (0x072F) -->
+    <usb-device vendor-id="1839" product-id="8704" />
+    <usb-device vendor-id="1839" product-id="8763" />
+    <usb-device class="11" />
+    <!-- 532 (PN532/PCR532) / 654 / 熊猫青春版 / 熊猫2代 / 熊猫3代Pro 常用 USB-UART 桥接芯片 -->
+    <!-- QinHeng CH340 / CH341 / CH9102 (0x1A86) -->
+    <usb-device vendor-id="6790" product-id="29987" />
+    <usb-device vendor-id="6790" product-id="21795" />
+    <usb-device vendor-id="6790" product-id="21972" />
+    <!-- Silicon Labs CP2102 / CP2104 (0x10C4:0xEA60) -->
+    <usb-device vendor-id="4292" product-id="60000" />
+    <!-- FTDI FT232R / FT231X (0x0403) -->
+    <usb-device vendor-id="1027" product-id="24577" />
+    <usb-device vendor-id="1027" product-id="24597" />
+    <!-- Prolific PL2303 (0x067B:0x2303) -->
+    <usb-device vendor-id="1659" product-id="8963" />
+</resources>

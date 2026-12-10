@@ -1,0 +1,10 @@
+/build/
+/app/build/
+/kit/build/
+.kotlin/
+.gradle/
+local.properties
+
+# Release artifacts
+/releases/*.apk
+/releases/*.zip
