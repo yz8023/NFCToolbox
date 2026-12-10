@@ -89,6 +89,8 @@ fun DashboardReadEmulateScreen(
                 BeautifiedRadarReadHeroCard(
                     extConnected = extReader.connected,
                     extName = extReader.deviceName,
+                    extSupportsLf = extReader.model?.supportsLf125KhzId ?: false,
+                    onAutoRead = { viewModel.autoReadExternalCard() },
                     onPollExternal = { viewModel.triggerExternalReaderHfAction() },
                     onScanExternalLf = { viewModel.scanExternalLfIdCard() },
                     onRunSelfLoopbackDemo = {
@@ -177,6 +179,8 @@ fun DashboardReadEmulateScreen(
                 extConnected = extReader.connected,
                 extName = extReader.deviceName,
                 extModelName = extReader.model?.displayNameZh ?: extReader.deviceName,
+                extSupportsLf = extReader.model?.supportsLf125KhzId ?: false,
+                extCapabilitySummary = extReader.model?.capabilitySummaryZh ?: "",
                 hwSlots = hwSlots,
                 report = uiState.latestReport,
                 dump = uiState.latestDump,
@@ -313,6 +317,8 @@ fun DashboardReadEmulateScreen(
 private fun BeautifiedRadarReadHeroCard(
     extConnected: Boolean,
     extName: String,
+    extSupportsLf: Boolean,
+    onAutoRead: () -> Unit,
     onPollExternal: () -> Unit,
     onScanExternalLf: () -> Unit,
     onRunSelfLoopbackDemo: () -> Unit
@@ -405,20 +411,34 @@ private fun BeautifiedRadarReadHeroCard(
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (extConnected) {
+                    // 主按钮：一键自动读卡，无需手动选卡型，软件自动识别高频/低频
                     Button(
-                        onClick = onPollExternal,
-                        variant = ButtonVariant.Primary
+                        onClick = onAutoRead,
+                        variant = ButtonVariant.Primary,
+                        modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Outlined.Radar, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("13.56MHz 高频读卡")
+                        Text("读卡（自动识别卡型）")
                     }
+                    // 次要：手动指定高频 / 低频（高级用）
                     TextButton(
-                        text = "125kHz ID 读卡",
-                        onClick = onScanExternalLf
+                        text = "高频",
+                        onClick = onPollExternal,
+                        minHeight = 36.dp
                     )
+                    if (extSupportsLf) {
+                        TextButton(
+                            text = "低频ID",
+                            onClick = onScanExternalLf,
+                            minHeight = 36.dp
+                        )
+                    }
                 } else {
-                    Button(onClick = onRunSelfLoopbackDemo) {
+                    Button(
+                        onClick = onRunSelfLoopbackDemo,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("无卡预览：体验读卡解析效果")
@@ -1160,6 +1180,8 @@ fun LiveEmulationStripCard(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(Modifier.width(6.dp))
+                                    CapabilityBadge("已存·可写", colors.success, true)
+                                    Spacer(Modifier.width(6.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = slot.slotName,
@@ -1527,6 +1549,8 @@ private fun DeviceSlotWriteSection(
     extConnected: Boolean,
     extName: String,
     extModelName: String,
+    extSupportsLf: Boolean,
+    extCapabilitySummary: String,
     hwSlots: List<HardwareEmulatorSlotInfo>,
     report: TagInspectionReport?,
     dump: MifareCardDump?,
@@ -1538,21 +1562,50 @@ private fun DeviceSlotWriteSection(
     val colors = ZeroTheme.colors
     val context = LocalContext.current
     val hasReadableCard = report != null || lfId != null
+    // 设备是否具备物理卡槽：PN532 / 单频532 无硬件卡槽；变色龙/熊猫3代有
+    val hasHardwareSlots = extConnected && hwSlots.isNotEmpty()
+
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(12.dp)) {
             SectionHeader(
-                title = "写入外接设备卡槽",
-                subtitle = if (extConnected) "已连接 $extModelName · 2 槽 × 8 位 = 16 卡位" else "未连接外接设备（PCR532 / 变色龙 / 熊猫等）",
+                title = "外接设备卡槽",
+                subtitle = if (extConnected) "已连接 $extModelName" else "未连接外接设备（532 / 变色龙 / 熊猫等）",
                 icon = Icons.Outlined.Usb
             )
 
-            // 内联状态反馈：解决"写入卡槽无反应"——直接在区块内显示写入进度与结果
-            if (statusBannerZh.isNotBlank() && (statusBannerZh.contains("卡槽") || statusBannerZh.contains("写入") || statusBannerZh.contains("失败") || statusBannerZh.contains("请先"))) {
+            // 设备能力面板：让用户清楚该设备能做什么
+            if (extConnected) {
+                DeviceCapabilityPanel(
+                    supportsHf = true,
+                    supportsLf = extSupportsLf,
+                    hasHardwareSlots = hasHardwareSlots,
+                    capabilitySummary = extCapabilitySummary
+                )
+            }
+
+            // 内联状态反馈：写入进度与结果直接显示
+            if (statusBannerZh.isNotBlank() && (statusBannerZh.contains("卡槽") || statusBannerZh.contains("写入") || statusBannerZh.contains("失败") || statusBannerZh.contains("请先") || statusBannerZh.contains("读取"))) {
                 AccentBanner(
                     text = statusBannerZh,
                     danger = statusBannerZh.contains("失败") || statusBannerZh.contains("请先"),
                     compact = true
                 )
+            }
+
+            if (!extConnected) {
+                AccentBanner(text = "请先在「外设与专业」页连接 532 / 变色龙 / 熊猫等外接设备。", danger = true, compact = true)
+                return@Column
+            }
+
+            // 无物理卡槽的设备（PN532 / 单频532）：明确提示，避免用户误以为能写卡槽
+            if (!hasHardwareSlots) {
+                AccentBanner(
+                    text = "该设备（$extModelName）为 PN532 射频读卡器，无物理卡槽，不支持硬件卡槽模拟与写入。请使用「本地模拟卡槽」：贴卡读取后一键存入，再在此回放或对外仿真。",
+                    danger = false,
+                    compact = true
+                )
+                Text("PN532 的核心能力是**联机读卡与写卡**：读取 M1/NTAG/Ultralight/DESFire 全卡型、全扇区转储、格式化、写卡、UFUID 锁卡等，均通过读卡器直接对实体卡操作，无需卡槽。", style = ZeroTheme.typography.caption, color = colors.contentMuted, fontSize = 10.sp)
+                return@Column
             }
 
             if (hasReadableCard) {
@@ -1561,17 +1614,9 @@ private fun DeviceSlotWriteSection(
                     report != null -> "${report.tagFamily.displayNameZh} · ${report.uidColonHex}"
                     else -> ""
                 }
-                AccentBanner(text = "当前读取的卡：$curDesc · 点击下方空卡位即可写入设备", compact = true)
+                AccentBanner(text = "当前读取的卡：$curDesc · 点击下方空卡位即可写入设备卡槽", compact = true)
             } else {
                 Text("读取一张卡片后，可将其写入已连接外设的卡槽。", style = ZeroTheme.typography.caption, color = colors.contentMuted)
-            }
-
-            if (!extConnected) {
-                AccentBanner(text = "请先在「外设与专业」页连接 PCR532 / 变色龙 / 熊猫等外接设备。", danger = true, compact = true)
-                return@Column
-            }
-            if (!hasReadableCard) {
-                Text("暂无可写入的已读卡片，请先贴卡读取。", style = ZeroTheme.typography.caption, color = colors.contentMuted)
             }
 
             val occupied = remember(hwSlots) { hwSlots.associateBy { it.slotIndex1Based } }
@@ -1586,10 +1631,11 @@ private fun DeviceSlotWriteSection(
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             (1..8).forEach { pos ->
                                 val flatIdx = (slotGroup - 1) * 8 + pos
+                                val slot = occupied[flatIdx]
                                 DeviceSlotCell(
                                     modifier = Modifier.weight(1f),
                                     flatIndex = flatIdx,
-                                    slot = occupied[flatIdx],
+                                    slot = slot,
                                     hasCard = hasReadableCard,
                                     onClick = {
                                         if (lfId != null) onUploadLfId(flatIdx)
@@ -1602,7 +1648,37 @@ private fun DeviceSlotWriteSection(
                     }
                 }
             }
-            Text("提示：PCR532 槽位写入为其专有协议，若写入失败请确认设备固件支持该指令。", style = ZeroTheme.typography.caption, color = colors.contentMuted, fontSize = 9.sp)
+            Text("提示：变色龙 / 熊猫3代支持物理卡槽写入与读取；PN532 无物理卡槽，请用本地模拟卡槽。", style = ZeroTheme.typography.caption, color = colors.contentMuted, fontSize = 9.sp)
+        }
+    }
+}
+
+// 设备能力面板：清晰展示当前连接的外设支持哪些频段与卡槽
+@Composable
+private fun DeviceCapabilityPanel(
+    supportsHf: Boolean,
+    supportsLf: Boolean,
+    hasHardwareSlots: Boolean,
+    capabilitySummary: String
+) {
+    val colors = ZeroTheme.colors
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(colors.outline.copy(alpha = 0.14f))
+            .padding(10.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("设备能力", style = ZeroTheme.typography.label, fontWeight = FontWeight.Bold, color = colors.content)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                CapabilityBadge("13.56MHz 高频", colors.success, supportsHf)
+                CapabilityBadge("125kHz 低频ID", colors.accent, supportsLf)
+                CapabilityBadge("物理卡槽", colors.accentContainer, hasHardwareSlots)
+            }
+            if (capabilitySummary.isNotBlank()) {
+                Text(capabilitySummary, style = ZeroTheme.typography.caption, color = colors.contentMuted, fontSize = 10.sp)
+            }
         }
     }
 }

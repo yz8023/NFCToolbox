@@ -2064,6 +2064,48 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
         }
     }
 
+    /**
+     * 一键自动读卡：无需手动选择卡型。优先感应 13.56MHz 高频卡（M1/NTAG/Ultralight/DESFire/IC 等全部自动识别），
+     * 若未读到且设备支持低频，则自动尝试 125kHz ID 卡。用户只管贴卡，卡型由软件自动判定。
+     */
+    fun autoReadExternalCard() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val drv = c.externalReaderHub.activeDriver
+            if (drv == null) {
+                _uiState.update { it.copy(statusBannerZh = "请先连接外接读卡器（532 / 熊猫 / 654 / 变色龙）") }
+                return@launch
+            }
+            _uiState.update { it.copy(busy = true, statusBannerZh = "正在自动识别卡片（高频优先，无需手动选卡型）...") }
+            // 1) 先试高频（自动识别所有 13.56MHz 卡型）
+            val hfRes = c.externalReaderHub.pollHfCardOnceAndDispatch()
+            if (hfRes.isSuccess) {
+                _uiState.update { it.copy(statusBannerZh = "高频卡片已感应，正在自动解析卡型与内容...") }
+                return@launch
+            }
+            // 2) 高频未读到，若设备支持低频则自动尝试 ID 卡
+            if (drv.model.supportsLf125KhzId) {
+                _uiState.update { it.copy(statusBannerZh = "高频未感应到卡片，自动尝试低频 ID 卡...") }
+                val lfRes = runCatching { drv.scanLfIdCard(LfIdCardFormat.EM410X_125KHZ) }.getOrNull()
+                if (lfRes != null) {
+                    val lfEv = CardProductClassifier.classifyLfIdCardDetailed(lfRes)
+                    c.historyAndTemplateRepo.recordLfIdRead(lfRes, drv.model.displayNameZh)
+                    _uiState.update {
+                        it.copy(
+                            busy = false,
+                            latestLfIdScanResult = lfRes,
+                            latestClassificationEvidence = lfEv,
+                            statusBannerZh = "自动读取成功 [${lfEv.categoryNameZh}]：${lfRes.summaryZh}"
+                        )
+                    }
+                    return@launch
+                }
+                _uiState.update { it.copy(busy = false, statusBannerZh = "贴卡后仍未感应到卡片，请调整卡片位置重试") }
+            } else {
+                _uiState.update { it.copy(busy = false, statusBannerZh = "未感应到高频卡片（${drv.model.displayNameZh} 仅支持 13.56MHz 高频，不支持低频 ID）") }
+            }
+        }
+    }
+
     /** 外接设备专属绝技 1：读取 125kHz ~ 500kHz 低频/偏频门禁 ID 卡 (EM4100 / HID Prox / Viking / 偏频卡) */
     fun scanExternalLfIdCard(format: LfIdCardFormat = LfIdCardFormat.EM410X_125KHZ) {
         viewModelScope.launch(Dispatchers.IO) {
