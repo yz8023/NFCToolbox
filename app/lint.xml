@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<lint>
+    <!-- Room *_Impl.java files are committed directly in app/src/main/java/cn/nfctoolbox/data/ to build cleanly without KAPT/KSP overhead -->
+    <issue id="RestrictedApi">
+        <ignore regexp=".*_Impl\.java" />
+    </issue>
+</lint>
