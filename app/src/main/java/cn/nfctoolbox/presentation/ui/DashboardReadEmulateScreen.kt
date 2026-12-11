@@ -60,6 +60,7 @@ import com.zeroui.kit.components.SwitchPreference
 import com.zeroui.kit.components.Text
 import com.zeroui.kit.components.TextButton
 import com.zeroui.kit.components.TextField
+import com.zeroui.kit.theme.ZeroColors
 import com.zeroui.kit.theme.ZeroTheme
 import kotlinx.coroutines.launch
 
@@ -825,11 +826,11 @@ private fun InspectedCardSemanticFirstSection(
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(
                                                 if (sec.readable) colors.success.copy(alpha = 0.16f)
-                                                else colors.error.copy(alpha = 0.14f)
+                                                else colors.danger.copy(alpha = 0.14f)
                                             )
                                             .border(
                                                 width = 1.dp,
-                                                color = if (sec.readable) colors.success.copy(alpha = 0.5f) else colors.error.copy(alpha = 0.5f),
+                                                color = if (sec.readable) colors.success.copy(alpha = 0.5f) else colors.danger.copy(alpha = 0.5f),
                                                 shape = RoundedCornerShape(8.dp)
                                             )
                                             .padding(6.dp),
@@ -841,7 +842,7 @@ private fun InspectedCardSemanticFirstSection(
                                                 style = ZeroTheme.typography.caption.copy(fontFamily = MonoFontFamily),
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 11.sp,
-                                                color = if (sec.readable) colors.success else colors.error
+                                                color = if (sec.readable) colors.success else colors.danger
                                             )
                                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                                 KeyStatusBadge(label = "A", gotten = keyAGotten, colors = colors)
@@ -861,13 +862,13 @@ private fun InspectedCardSemanticFirstSection(
 
 /** 扇区密钥获取状态徽章：✓ 蓝绿色=已破解获取，✗ 红色=未破解 */
 @Composable
-private fun KeyStatusBadge(label: String, gotten: Boolean, colors: androidx.compose.ui.graphics.ColorPalette) {
+private fun KeyStatusBadge(label: String, gotten: Boolean, colors: ZeroColors) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
         Box(
             modifier = Modifier
                 .size(14.dp)
                 .clip(CircleShape)
-                .background(if (gotten) colors.success else colors.error)
+                .background(if (gotten) colors.success else colors.danger)
         ) {
             Text(
                 text = if (gotten) "✓" else "✗",
@@ -882,7 +883,7 @@ private fun KeyStatusBadge(label: String, gotten: Boolean, colors: androidx.comp
             style = ZeroTheme.typography.caption,
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
-            color = if (gotten) colors.success else colors.error
+            color = if (gotten) colors.success else colors.danger
         )
     }
 }

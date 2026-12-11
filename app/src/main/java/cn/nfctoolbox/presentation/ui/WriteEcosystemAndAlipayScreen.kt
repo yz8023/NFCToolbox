@@ -2126,7 +2126,7 @@ private fun TagMaintenanceAndBatchSubScreen(
                     SectionHeader(
                         title = "Amiibo / NTAG 原始 .bin 镜像烧录（跨硬件模拟·白卡制卡）",
                         subtitle = "载入标准 NTAG213/215/216 .bin 镜像，防变砖安全烧录到空白 NTAG 白卡（支持 Amiibo 模型）",
-                        icon = Icons.Outlined.Games
+                        icon = Icons.Outlined.Star
                     )
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
