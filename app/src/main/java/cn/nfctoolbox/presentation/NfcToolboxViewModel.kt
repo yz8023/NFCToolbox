@@ -306,6 +306,48 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
         _uiState.update { it.copy(busy = false, statusBannerZh = "已取消当前读卡/扫描任务") }
     }
 
+    /**
+     * 从 M1 全扇区转储离线提取 NDEF：拼接各扇区数据块（跳过每扇区尾部密钥块），
+     * 扫描首个 0x03 TLV 载荷并解码。用于基础读卡后从转储扇区补全 NDEF 内容（AppLaunch/URL 等）。
+     */
+    private fun extractNdefFromDump(dump: MifareCardDump): List<NdefRecordModel> {
+        val out = java.io.ByteArrayOutputStream()
+        for (sec in dump.sectors) {
+            val blocks = sec.blocks
+            // 每扇区最后一个块为密钥块（Key A/B + 权限位），不参与 NDEF 拼接
+            for (i in blocks.indices) {
+                if (i == blocks.lastIndex) continue
+                val hex = blocks[i] ?: continue
+                out.write(hex.hexToByteArray())
+            }
+        }
+        val parsed = firstNdefTlvPayload(out.toByteArray()) ?: return emptyList()
+        return NdefCodec.decodeNdefBytesToModels(parsed)
+    }
+
+    /** 扫描字节流中首个类型为 0x03（NDEF）的 TLV，返回其载荷；无则返回 null。 */
+    private fun firstNdefTlvPayload(bytes: ByteArray): ByteArray? {
+        var idx = 0
+        while (idx < bytes.size) {
+            val t = bytes[idx].toInt() and 0xFF
+            if (t == 0x00) { idx++; continue }
+            if (t == 0xFE) return null
+            if (idx + 1 >= bytes.size) return null
+            val b1 = bytes[idx + 1].toInt() and 0xFF
+            val (len, valStart) = if (b1 == 0xFF) {
+                if (idx + 3 >= bytes.size) return null
+                (((bytes[idx + 2].toInt() and 0xFF) shl 8) or (bytes[idx + 3].toInt() and 0xFF)) to (idx + 4)
+            } else {
+                b1 to (idx + 2)
+            }
+            if (t == 0x03) {
+                return if (len > 0 && valStart + len <= bytes.size) bytes.copyOfRange(valStart, valStart + len) else null
+            }
+            idx = valStart + len
+        }
+        return null
+    }
+
     // ==================== 1. NFC 贴卡全模式异步路由处理 ====================
 
     private fun handleDiscoveredTag(tag: TagHandle) {
@@ -332,7 +374,34 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
 
             when (_uiState.value.activeMode) {
                 ActiveTagMode.READ_INSPECT -> {
-                    val report = c.tagInspector.inspect(tag, userKeys, alias)
+                    var report = c.tagInspector.inspect(tag, userKeys, alias)
+
+                    // 基础读卡即对 M1 卡自动执行全扇区转储：
+                    // 1) 转储结果写入 latestDump，让读取页「扇区数据」区块直接展示扇区内容；
+                    // 2) 从转储扇区离线补全 NDEF 记录，让 AppLaunch/URL 等内容完整显示。
+                    // 转储失败不阻断基础读卡，仅记录警告到状态横幅。
+                    var dumpWarningZh = ""
+                    var autoDump: MifareCardDump? = null
+                    if (report.tagFamily.name.startsWith("MIFARE_CLASSIC")) {
+                        val cooldown = c.loadGovernor.tuningConfig.value.rfAttemptCooldownMs
+                        c.mifareEngine.readFullDumpSuspend(
+                            tag = tag,
+                            dictionaryKeysHex = userKeys,
+                            rfAttemptCooldownMs = cooldown,
+                            authMode = curState.mifareAuthMode,
+                            customKeyConfig = curState.customMifareKeyConfig
+                        ).onSuccess { dump ->
+                            autoDump = dump
+                            // 用转储扇区提取的 NDEF 补全 report（仅在原记录为空或更少时补全，避免覆盖更完整结果）
+                            val dumpNdef = extractNdefFromDump(dump)
+                            if (dumpNdef.isNotEmpty() && report.ndefRecords.size < dumpNdef.size) {
+                                report = report.copy(ndefRecords = dumpNdef)
+                            }
+                        }.onFailure {
+                            dumpWarningZh = " · ⚠️ 扇区转储失败（可稍后重试或手动 M1 转储）"
+                        }
+                    }
+
                     val classEv = CardProductClassifier.classifyInspectedReportDetailed(report)
                     c.historyAndTemplateRepo.recordTagRead(report, overrideCategoryCode = classEv.categoryCode)
                     val multiAssessment = c.loadGovernor.assessMultiSectorEmulation(report)
@@ -366,8 +435,10 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
                             latestMultiSectorAssessment = multiAssessment,
                             latestClassificationEvidence = classEv,
                             latestDecodedAlipayRing = decodedAlipay,
+                            latestDump = autoDump ?: it.latestDump,
                             statusBannerZh = "读取完成 [${classEv.categoryNameZh}]：${report.cardModelDetailZh} (${report.uidColonHex})" +
                                 autoTaskHint +
+                                dumpWarningZh +
                                 (report.transitCardInfo?.let { " · ⚠️ 交通卡严禁修改" } ?: "")
                         )
                     }
