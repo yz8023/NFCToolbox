@@ -279,6 +279,16 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
     private var activeTagJob: Job? = null
 
     init {
+        // 启动时加载持久化的「无限制专家模式」，避免 App 重启后开关自动跳回关闭
+        viewModelScope.launch {
+            c.preferences.settingsFlow.collect { settings ->
+                val persisted = settings.unrestrictedExpertMode
+                if (persisted && !cn.nfctoolbox.protocol.TransitWriteSafetyGuard.globalUnrestrictedExpertMode) {
+                    cn.nfctoolbox.protocol.TransitWriteSafetyGuard.globalUnrestrictedExpertMode = true
+                    _uiState.update { it.copy(unrestrictedExpertMode = true) }
+                }
+            }
+        }
         viewModelScope.launch {
             merge(c.nfcController.discoveredTags, c.externalReaderHub.externalTags)
                 .collect { tag -> handleDiscoveredTag(tag) }
@@ -2297,6 +2307,7 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
     /** 开关「无限制专家模式」（遵循「可提示不参与，但绝不封锁功能」原则：由用户自主接管尾块/特殊卡种底层读写与模拟） */
     fun setUnrestrictedExpertMode(enabled: Boolean) {
         cn.nfctoolbox.protocol.TransitWriteSafetyGuard.globalUnrestrictedExpertMode = enabled
+        viewModelScope.launch { c.preferences.setUnrestrictedExpertMode(enabled) }
         _uiState.update {
             it.copy(
                 unrestrictedExpertMode = enabled,

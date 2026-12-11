@@ -793,11 +793,19 @@ private fun InspectedCardSemanticFirstSection(
 
                     if (report.sectorAuthSummaries.isNotEmpty()) {
                         val readableCnt = report.sectorAuthSummaries.count { it.readable }
+                        val keyACnt = report.sectorAuthSummaries.count { !it.matchedKeyA.isNullOrBlank() }
+                        val keyBCnt = report.sectorAuthSummaries.count { !it.matchedKeyB.isNullOrBlank() }
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "M1 扇区认证拓扑 ($readableCnt / ${report.sectorAuthSummaries.size} 扇区可读)",
+                            text = "M1 扇区密钥状态 (可读 $readableCnt / ${report.sectorAuthSummaries.size} · KeyA 命中 $keyACnt · KeyB 命中 $keyBCnt)",
                             style = ZeroTheme.typography.label,
                             fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "小方块=扇区 · 绿=读取成功 红=失败 · ✓=密钥已获取 ✗=未破解 · A/B=Key A/Key B",
+                            style = ZeroTheme.typography.caption,
+                            color = colors.contentMuted,
+                            fontSize = 10.sp
                         )
                         if (readableCnt == 0) {
                             Text(
@@ -809,29 +817,36 @@ private fun InspectedCardSemanticFirstSection(
                         report.sectorAuthSummaries.chunked(4).forEach { rowSecs ->
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 rowSecs.forEach { sec ->
+                                    val keyAGotten = !sec.matchedKeyA.isNullOrBlank()
+                                    val keyBGotten = !sec.matchedKeyB.isNullOrBlank()
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(
                                                 if (sec.readable) colors.success.copy(alpha = 0.16f)
-                                                else colors.outline.copy(alpha = 0.22f)
+                                                else colors.error.copy(alpha = 0.14f)
+                                            )
+                                            .border(
+                                                width = 1.dp,
+                                                color = if (sec.readable) colors.success.copy(alpha = 0.5f) else colors.error.copy(alpha = 0.5f),
+                                                shape = RoundedCornerShape(8.dp)
                                             )
                                             .padding(6.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                             Text(
                                                 text = "S${sec.sectorIndex}",
                                                 style = ZeroTheme.typography.caption.copy(fontFamily = MonoFontFamily),
                                                 fontWeight = FontWeight.Bold,
-                                                fontSize = 12.sp
+                                                fontSize = 11.sp,
+                                                color = if (sec.readable) colors.success else colors.error
                                             )
-                                            Text(
-                                                text = if (sec.readable) "✓ 已通" else "需密钥",
-                                                fontSize = 10.sp,
-                                                color = if (sec.readable) colors.success else colors.contentMuted
-                                            )
+                                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                KeyStatusBadge(label = "A", gotten = keyAGotten, colors = colors)
+                                                KeyStatusBadge(label = "B", gotten = keyBGotten, colors = colors)
+                                            }
                                         }
                                     }
                                 }
@@ -841,6 +856,34 @@ private fun InspectedCardSemanticFirstSection(
                 }
             }
         }
+    }
+}
+
+/** 扇区密钥获取状态徽章：✓ 蓝绿色=已破解获取，✗ 红色=未破解 */
+@Composable
+private fun KeyStatusBadge(label: String, gotten: Boolean, colors: androidx.compose.ui.graphics.ColorPalette) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        Box(
+            modifier = Modifier
+                .size(14.dp)
+                .clip(CircleShape)
+                .background(if (gotten) colors.success else colors.error)
+        ) {
+            Text(
+                text = if (gotten) "✓" else "✗",
+                style = ZeroTheme.typography.caption,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                color = androidx.compose.ui.graphics.Color.White
+            )
+        }
+        Text(
+            text = label,
+            style = ZeroTheme.typography.caption,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (gotten) colors.success else colors.error
+        )
     }
 }
 

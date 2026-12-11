@@ -36,6 +36,7 @@ data class UserSettings(
     val vibrateOnTagDetected: Boolean = true,
     val autoVerifyWrite: Boolean = true,
     val rootEnhancedEnabled: Boolean = true,
+    val unrestrictedExpertMode: Boolean = false,
     // NEW-UI (ZeroTheme) 外观与视觉配置
     val uiStyle: UiStyle = UiStyle.Miuix,
     val glassMode: GlassMode = GlassMode.Liquid,
@@ -96,6 +97,7 @@ class AppPreferences(private val context: Context) {
     private val KEY_VIBRATE = booleanPreferencesKey("vibrate_on_tag")
     private val KEY_VERIFY = booleanPreferencesKey("auto_verify_write")
     private val KEY_ROOT_ENHANCED = booleanPreferencesKey("root_enhanced_enabled")
+    private val KEY_UNRESTRICTED = booleanPreferencesKey("unrestricted_expert_mode")
 
     private val KEY_UI_STYLE = stringPreferencesKey("zero_ui_style")
     private val KEY_GLASS_MODE = stringPreferencesKey("zero_glass_mode")
@@ -122,6 +124,7 @@ class AppPreferences(private val context: Context) {
             vibrateOnTagDetected = prefs[KEY_VIBRATE] ?: true,
             autoVerifyWrite = prefs[KEY_VERIFY] ?: true,
             rootEnhancedEnabled = prefs[KEY_ROOT_ENHANCED] ?: true,
+            unrestrictedExpertMode = prefs[KEY_UNRESTRICTED] ?: false,
             uiStyle = prefs[KEY_UI_STYLE]?.let { runCatching { UiStyle.valueOf(it) }.getOrNull() } ?: UiStyle.Miuix,
             glassMode = prefs[KEY_GLASS_MODE]?.let { runCatching { GlassMode.valueOf(it) }.getOrNull() } ?: GlassMode.Liquid,
             glassIntensity = prefs[KEY_GLASS_INTENSITY] ?: 100,
@@ -169,6 +172,10 @@ class AppPreferences(private val context: Context) {
 
     suspend fun setRootEnhancedEnabled(enabled: Boolean) {
         context.dataStore.edit { it[KEY_ROOT_ENHANCED] = enabled }
+    }
+
+    suspend fun setUnrestrictedExpertMode(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_UNRESTRICTED] = enabled }
     }
 
     suspend fun setUiStyle(style: UiStyle) {
