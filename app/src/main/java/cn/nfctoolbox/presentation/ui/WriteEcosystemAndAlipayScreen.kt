@@ -789,6 +789,21 @@ private fun CleanCategorizedEcosystemSubScreen(
     var selectedPresetCat by remember(presetsByCategory) {
         mutableStateOf(presetsByCategory.keys.firstOrNull().orEmpty())
     }
+    var presetSearch by remember { mutableStateOf("") }
+    val presetSearchTrim = presetSearch.trim()
+    // 搜索时跨分类全局过滤，否则按当前分类展示
+    val filteredPresets = remember(viewModel.chinaLifestylePresets, presetSearchTrim, selectedPresetCat) {
+        val all = viewModel.chinaLifestylePresets
+        if (presetSearchTrim.isEmpty()) {
+            all.filter { it.categoryZh == selectedPresetCat }
+        } else {
+            all.filter {
+                it.titleZh.contains(presetSearchTrim, ignoreCase = true) ||
+                    it.descriptionZh.contains(presetSearchTrim, ignoreCase = true) ||
+                    it.categoryZh.contains(presetSearchTrim, ignoreCase = true)
+            }
+        }
+    }
 
     if (showInstalledAppPicker) {
         InstalledAppPickerDialog(
@@ -1002,6 +1017,21 @@ private fun CleanCategorizedEcosystemSubScreen(
                         subtitle = "写入标准 DeepLink + 应用包名，对方手机只要装有支付宝/微信/云闪付/网易云即可直接响应",
                         icon = Icons.Outlined.FlashOn
                     )
+                    TextField(
+                        value = presetSearch,
+                        onValueChange = { presetSearch = it },
+                        label = "搜索预设（名称/描述/分类）",
+                        singleLine = true,
+                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        trailingIcon = {
+                            if (presetSearch.isNotEmpty()) {
+                                IconButton(onClick = { presetSearch = "" }) {
+                                    Icon(Icons.Outlined.Close, contentDescription = "清除", modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1014,7 +1044,15 @@ private fun CleanCategorizedEcosystemSubScreen(
                             )
                         }
                     }
-                    val currentList = presetsByCategory[selectedPresetCat].orEmpty()
+                    val currentList = filteredPresets
+                    if (currentList.isEmpty() && presetSearchTrim.isNotEmpty()) {
+                        Text(
+                            text = "未找到匹配「$presetSearchTrim」的预设",
+                            style = ZeroTheme.typography.caption,
+                            color = colors.contentMuted,
+                            modifier = Modifier.padding(vertical = 6.dp)
+                        )
+                    }
                     currentList.chunked(2).forEach { pair ->
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             pair.forEach { preset ->
