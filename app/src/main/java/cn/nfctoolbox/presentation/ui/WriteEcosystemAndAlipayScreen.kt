@@ -3,6 +3,7 @@ package cn.nfctoolbox.presentation.ui
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -1958,11 +1959,31 @@ private fun TagMaintenanceAndBatchSubScreen(
     templates: List<cn.nfctoolbox.data.WriteTemplateEntity>,
     batchState: cn.nfctoolbox.domain.BatchWriteSessionState
 ) {
+    val context = LocalContext.current
     val colors = ZeroTheme.colors
     var mirrorUrl by remember { mutableStateOf(uiState.pendingAsciiMirrorReq.baseUrlWithQueryKey) }
     var ntagPwd4Hex by remember { mutableStateOf("") }
     var ntagPack2Hex by remember { mutableStateOf("0000") }
     var batchTargetCount by remember { mutableStateOf("10") }
+    var ntagBinPath by remember { mutableStateOf("未选择 .bin 文件") }
+    var ntagBinWriteCc by remember { mutableStateOf(true) }
+    var ntagBinApplyLock by remember { mutableStateOf(true) }
+
+    val pickNtagBinLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val bytes = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            }.getOrNull()
+            if (bytes != null && bytes.isNotEmpty()) {
+                ntagBinPath = uri.lastPathSegment ?: "已载入 .bin (${bytes.size}B)"
+                viewModel.prepareNtagRawBinWrite(bytes, writeCcPage3 = ntagBinWriteCc, applyLockBytesLast = ntagBinApplyLock)
+            } else {
+                Toast.makeText(context, "无法读取所选 .bin 文件", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -2095,6 +2116,59 @@ private fun TagMaintenanceAndBatchSubScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
+                }
+            }
+        }
+
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SectionHeader(
+                        title = "Amiibo / NTAG 原始 .bin 镜像烧录（跨硬件模拟·白卡制卡）",
+                        subtitle = "载入标准 NTAG213/215/216 .bin 镜像，防变砖安全烧录到空白 NTAG 白卡（支持 Amiibo 模型）",
+                        icon = Icons.Outlined.Games
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = ntagBinPath,
+                            style = ZeroTheme.typography.caption,
+                            color = if (ntagBinPath == "未选择 .bin 文件") colors.contentMuted else colors.success,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        TextButton(
+                            text = "选择 .bin",
+                            onClick = { pickNtagBinLauncher.launch(arrayOf("*/*")) }
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        ZeroBoolCheckbox(
+                            checked = ntagBinWriteCc,
+                            onCheckedChange = { ntagBinWriteCc = it },
+                            label = "写 CC 页"
+                        )
+                        ZeroBoolCheckbox(
+                            checked = ntagBinApplyLock,
+                            onCheckedChange = { ntagBinApplyLock = it },
+                            label = "最后写锁定位"
+                        )
+                    }
+                    uiState.latestNtagBinInspection?.let { info ->
+                        Text(
+                            text = info.summaryZh,
+                            style = ZeroTheme.typography.caption,
+                            color = colors.contentMuted
+                        )
+                    }
+                    TextButton(
+                        text = "贴卡烧录 .bin",
+                        variant = ButtonVariant.Primary,
+                        onClick = {
+                            viewModel.switchMode(ActiveTagMode.NTAG_WRITE_RAW_BIN)
+                        },
+                        enabled = uiState.pendingNtagRawBinBytes != null
+                    )
                 }
             }
         }
