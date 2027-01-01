@@ -2,7 +2,6 @@ package cn.nfctoolbox.external
 
 import cn.nfctoolbox.core.AccessCardNumberCodec
 import cn.nfctoolbox.core.Crc14443
-import cn.nfctoolbox.core.HexUtils
 import cn.nfctoolbox.core.HexUtils.hexToByteArray
 import cn.nfctoolbox.core.HexUtils.toHexString
 import cn.nfctoolbox.model.MifareCardDump

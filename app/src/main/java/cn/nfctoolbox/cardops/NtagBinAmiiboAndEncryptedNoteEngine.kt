@@ -3,7 +3,6 @@ package cn.nfctoolbox.cardops
 import cn.nfctoolbox.core.HexUtils.hexToByteArray
 import cn.nfctoolbox.core.HexUtils.toHexString
 import cn.nfctoolbox.model.NdefRecordModel
-import cn.nfctoolbox.model.TagFamily
 import cn.nfctoolbox.nfc.TagHandle
 import cn.nfctoolbox.nfc.useConnected
 import cn.nfctoolbox.protocol.AtqaSakAndUidAnalyzer

@@ -100,9 +100,32 @@ object NdefCodec {
         return result
     }
 
+    /** NDEF 编码结果缓存：相同模型列表序列化后缓存，避免重复编解码 */
+    private val _encodeCache = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+    private val _encodeCacheMaxSize = 64
+
+    private fun modelsCacheKey(models: List<NdefRecordModel>): String {
+        // 用模型摘要构造缓存键，避免对大列表做全量序列化
+        return models.joinToString("|") { it.categoryTitleZh + ":" + it.summaryZh }
+    }
+
     fun encodeModelsToNdefBytes(models: List<NdefRecordModel>): ByteArray {
+        val key = modelsCacheKey(models)
+        _encodeCache[key]?.let { return it }
         val rawList = models.flatMap { modelToRawRecords(it) }
-        return encodeRawMessage(rawList)
+        val result = encodeRawMessage(rawList)
+        if (_encodeCache.size >= _encodeCacheMaxSize) {
+            // 简单 LRU：移除最早插入的条目
+            val firstKey = _encodeCache.keys.firstOrNull()
+            if (firstKey != null) _encodeCache.remove(firstKey)
+        }
+        _encodeCache[key] = result
+        return result
+    }
+
+    /** 清空编码缓存（内存回收时调用） */
+    fun clearEncodeCache() {
+        _encodeCache.clear()
     }
 
     fun modelToRawRecords(model: NdefRecordModel): List<RawNdefRecord> = when (model) {

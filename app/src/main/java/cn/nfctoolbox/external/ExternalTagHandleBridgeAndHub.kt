@@ -10,7 +10,6 @@ import android.content.Intent
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbManager
 import cn.nfctoolbox.nfc.*
-import cn.nfctoolbox.protocol.NdefCodec
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,7 +17,6 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.io.ByteArrayOutputStream
 
 /**
  * 架构核心桥梁 (`ExternalReaderTagHandle`)：

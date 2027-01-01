@@ -2,7 +2,6 @@ package cn.nfctoolbox.cardops
 
 import cn.nfctoolbox.core.HexUtils
 import cn.nfctoolbox.core.HexUtils.hexToByteArray
-import cn.nfctoolbox.core.HexUtils.toHexString
 import cn.nfctoolbox.model.*
 import cn.nfctoolbox.nfc.TagHandle
 import cn.nfctoolbox.nfc.useConnected

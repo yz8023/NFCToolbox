@@ -4,7 +4,6 @@ import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
 import android.os.PowerManager
-import cn.nfctoolbox.core.HexUtils
 import cn.nfctoolbox.model.MifareCardDump
 import cn.nfctoolbox.model.TagFamily
 import cn.nfctoolbox.model.TagInspectionReport

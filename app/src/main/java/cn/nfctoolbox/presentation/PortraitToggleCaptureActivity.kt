@@ -14,7 +14,6 @@ import android.widget.TextView
 import androidx.activity.ComponentActivity
 import com.journeyapps.barcodescanner.CaptureManager
 import com.journeyapps.barcodescanner.DecoratedBarcodeView
-import com.journeyapps.barcodescanner.ViewfinderView
 
 /**
  * 支付宝收钱码专属相机扫码器：

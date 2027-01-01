@@ -91,7 +91,6 @@ import com.zeroui.kit.glass.rememberLiquidBackdrop
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.runtime.mutableFloatStateOf
-import com.zeroui.kit.components.Slider
 import cn.nfctoolbox.zeroui.data.AppIconSwitcher
 import cn.nfctoolbox.zeroui.home.rememberPageBackground
 import com.zeroui.kit.glass.GlassTuning

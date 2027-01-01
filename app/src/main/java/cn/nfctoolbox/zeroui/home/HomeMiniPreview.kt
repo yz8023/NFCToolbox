@@ -29,8 +29,6 @@ import androidx.compose.ui.unit.sp
 import com.zeroui.kit.components.Icon
 import com.zeroui.kit.components.Text
 import cn.nfctoolbox.R
-import cn.nfctoolbox.zeroui.settings.LocalAppController
-import cn.nfctoolbox.zeroui.settings.observe
 import cn.nfctoolbox.zeroui.settings.okAccentColor
 import cn.nfctoolbox.zeroui.settings.okContainerColor
 

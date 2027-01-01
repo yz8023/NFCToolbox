@@ -37,7 +37,6 @@ import cn.nfctoolbox.external.HardwareEmulatorSlotInfo
 import cn.nfctoolbox.external.LfIdCardScanResult
 import cn.nfctoolbox.model.MifareCardDump
 import cn.nfctoolbox.model.NdefRecordModel
-import cn.nfctoolbox.model.SignatureVerifyStatus
 import cn.nfctoolbox.model.TagInspectionReport
 import cn.nfctoolbox.presentation.ActiveTagMode
 import cn.nfctoolbox.presentation.CardEmulationRunMode
