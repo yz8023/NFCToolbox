@@ -1054,25 +1054,30 @@ private fun CleanCategorizedEcosystemSubScreen(
                             modifier = Modifier.padding(vertical = 6.dp)
                         )
                     }
-                    currentList.chunked(2).forEach { pair ->
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            pair.forEach { preset ->
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(colors.outline.copy(alpha = 0.22f))
-                                        .clickable { viewModel.prepareChinaLifestylePreset(preset) }
-                                        .padding(10.dp)
-                                ) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Text(preset.titleZh, style = ZeroTheme.typography.label, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(preset.descriptionZh, style = ZeroTheme.typography.caption, color = colors.contentMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(currentList.chunked(2), key = { row -> row.joinToString("|") { p -> p.id } }) { pair ->
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                pair.forEach { preset ->
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(colors.outline.copy(alpha = 0.22f))
+                                            .clickable { viewModel.prepareChinaLifestylePreset(preset) }
+                                            .padding(10.dp)
+                                    ) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(preset.titleZh, style = ZeroTheme.typography.label, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(preset.descriptionZh, style = ZeroTheme.typography.caption, color = colors.contentMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
                                     }
                                 }
-                            }
-                            if (pair.size == 1) {
-                                Spacer(Modifier.weight(1f))
+                                if (pair.size == 1) {
+                                    Spacer(Modifier.weight(1f))
+                                }
                             }
                         }
                     }

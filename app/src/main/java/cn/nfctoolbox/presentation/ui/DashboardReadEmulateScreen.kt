@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -1524,22 +1525,20 @@ private fun SectorContentHexSection(report: TagInspectionReport, dump: MifareCar
                     modifier = Modifier.fillMaxWidth().heightIn(max = 720.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    dumpSectors.forEachIndexed { secIdx, sec ->
-                        item(key = "sec_$secIdx") {
-                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text("扇区 ${sec.sectorIndex}（${sec.blocks.size} 块）", style = ZeroTheme.typography.caption, color = colors.contentMuted, fontSize = 11.sp)
-                                sec.blocks.forEachIndexed { blkIdx, blockHex ->
-                                    val spans: List<HighlightedByteSpan> = remember(sec.sectorIndex, blkIdx, blockHex, report.uidByteLength) {
-                                        blockHex?.let {
-                                            DumpByteSyntaxHighlighter.highlightMifareBlock(sec.sectorIndex, blkIdx, 4, it, report.uidByteLength)
-                                        } ?: emptyList()
-                                    }
-                                    HighlightedHexBlockRow(
-                                        blockLabel = "B$blkIdx",
-                                        spans = spans,
-                                        rawHexFallback = blockHex
-                                    )
+                    items(dumpSectors, key = { "sec_${it.sectorIndex}" }) { sec ->
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("扇区 ${sec.sectorIndex}（${sec.blocks.size} 块）", style = ZeroTheme.typography.caption, color = colors.contentMuted, fontSize = 11.sp)
+                            sec.blocks.forEachIndexed { blkIdx, blockHex ->
+                                val spans: List<HighlightedByteSpan> = remember(sec.sectorIndex, blkIdx, blockHex, report.uidByteLength) {
+                                    blockHex?.let {
+                                        DumpByteSyntaxHighlighter.highlightMifareBlock(sec.sectorIndex, blkIdx, 4, it, report.uidByteLength)
+                                    } ?: emptyList()
                                 }
+                                HighlightedHexBlockRow(
+                                    blockLabel = "B$blkIdx",
+                                    spans = spans,
+                                    rawHexFallback = blockHex
+                                )
                             }
                         }
                     }

@@ -362,6 +362,7 @@ fun NfcToolboxMainApp(
                                 SubToolRoute.CHIP_AND_ROOT_DIAG -> ChipAndRootDiagScreen(viewModel, uiState)
                                 SubToolRoute.VAULT_BACKUP -> VaultBackupScreen(viewModel, uiState)
                                 SubToolRoute.HELP_KNOWLEDGE -> HelpKnowledgeScreen(viewModel)
+                                SubToolRoute.AMIIBO_WORKBENCH -> AmiiboWorkbenchScreen(viewModel, uiState)
                                 else -> Unit
                             }
                         } else {
@@ -603,6 +604,12 @@ fun NfcToolboxMainApp(
                         summary = SubToolRoute.CHIP_AND_ROOT_DIAG.subtitleZh,
                         startAction = { Icon(Icons.Outlined.Security, contentDescription = null) },
                         onClick = { close { pushSubRoute(SubToolRoute.CHIP_AND_ROOT_DIAG) } }
+                    )
+                    ArrowPreference(
+                        title = "Amiibo 专属工作台",
+                        summary = SubToolRoute.AMIIBO_WORKBENCH.subtitleZh,
+                        startAction = { Icon(Icons.Outlined.SportsEsports, contentDescription = null) },
+                        onClick = { close { pushSubRoute(SubToolRoute.AMIIBO_WORKBENCH) } }
                     )
                     ArrowPreference(
                         title = "NFC 科普与合规声明",
