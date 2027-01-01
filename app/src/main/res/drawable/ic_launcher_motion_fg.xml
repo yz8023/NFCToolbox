@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Animated launcher foreground: the light sweep glides, the halo shimmers,
+     the gem breathes. Launchers without animated-icon support render frame
+     one as a static icon. -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/ic_launcher_motion_vec">
+    <target android:name="sweep">
+        <objectAnimator
+            android:duration="1600"
+            android:interpolator="@android:interpolator/fast_out_slow_in"
+            android:propertyName="translateX"
+            android:repeatCount="infinite"
+            android:repeatMode="reverse"
+            android:valueFrom="-14"
+            android:valueTo="14"
+            android:valueType="floatType" />
+    </target>
+    <target android:name="glow">
+        <objectAnimator
+            android:duration="1100"
+            android:interpolator="@android:interpolator/fast_out_slow_in"
+            android:propertyName="alpha"
+            android:repeatCount="infinite"
+            android:repeatMode="reverse"
+            android:valueFrom="0.25"
+            android:valueTo="0.95"
+            android:valueType="floatType" />
+    </target>
+    <target android:name="gem">
+        <objectAnimator
+            android:duration="1100"
+            android:interpolator="@android:interpolator/fast_out_slow_in"
+            android:propertyName="scaleX"
+            android:repeatCount="infinite"
+            android:repeatMode="reverse"
+            android:valueFrom="1.0"
+            android:valueTo="1.14"
+            android:valueType="floatType" />
+    </target>
+    <target android:name="gem">
+        <objectAnimator
+            android:duration="1100"
+            android:interpolator="@android:interpolator/fast_out_slow_in"
+            android:propertyName="scaleY"
+            android:repeatCount="infinite"
+            android:repeatMode="reverse"
+            android:valueFrom="1.0"
+            android:valueTo="1.14"
+            android:valueType="floatType" />
+    </target>
+</animated-vector>
