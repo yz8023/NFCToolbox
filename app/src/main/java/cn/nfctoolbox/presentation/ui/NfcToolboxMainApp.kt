@@ -400,8 +400,7 @@ fun NfcToolboxMainApp(
                                     MainNavTab.HARDWARE_VAULT -> ExternalHardwareAndSystemScreen(
                                         viewModel = viewModel,
                                         uiState = uiState,
-                                        onOpenSubTool = pushSubRoute,
-                                        onSwitchTab = goToTabEnum
+                                        onOpenSubTool = pushSubRoute
                                     )
                                     null -> Unit
                                 }

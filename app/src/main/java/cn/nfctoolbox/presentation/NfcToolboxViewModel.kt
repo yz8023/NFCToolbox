@@ -279,16 +279,6 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
     private var activeTagJob: Job? = null
 
     init {
-        // 启动时加载持久化的「无限制专家模式」，避免 App 重启后开关自动跳回关闭
-        viewModelScope.launch {
-            c.preferences.settingsFlow.collect { settings ->
-                val persisted = settings.unrestrictedExpertMode
-                if (persisted && !cn.nfctoolbox.protocol.TransitWriteSafetyGuard.globalUnrestrictedExpertMode) {
-                    cn.nfctoolbox.protocol.TransitWriteSafetyGuard.globalUnrestrictedExpertMode = true
-                    _uiState.update { it.copy(unrestrictedExpertMode = true) }
-                }
-            }
-        }
         viewModelScope.launch {
             merge(c.nfcController.discoveredTags, c.externalReaderHub.externalTags)
                 .collect { tag -> handleDiscoveredTag(tag) }
@@ -314,48 +304,6 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
     fun cancelCurrentTagOperation() {
         activeTagJob?.cancel()
         _uiState.update { it.copy(busy = false, statusBannerZh = "已取消当前读卡/扫描任务") }
-    }
-
-    /**
-     * 从 M1 全扇区转储离线提取 NDEF：拼接各扇区数据块（跳过每扇区尾部密钥块），
-     * 扫描首个 0x03 TLV 载荷并解码。用于基础读卡后从转储扇区补全 NDEF 内容（AppLaunch/URL 等）。
-     */
-    private fun extractNdefFromDump(dump: MifareCardDump): List<NdefRecordModel> {
-        val out = java.io.ByteArrayOutputStream()
-        for (sec in dump.sectors) {
-            val blocks = sec.blocks
-            // 每扇区最后一个块为密钥块（Key A/B + 权限位），不参与 NDEF 拼接
-            for (i in blocks.indices) {
-                if (i == blocks.lastIndex) continue
-                val hex = blocks[i] ?: continue
-                out.write(hex.hexToByteArray())
-            }
-        }
-        val parsed = firstNdefTlvPayload(out.toByteArray()) ?: return emptyList()
-        return NdefCodec.decodeNdefBytesToModels(parsed)
-    }
-
-    /** 扫描字节流中首个类型为 0x03（NDEF）的 TLV，返回其载荷；无则返回 null。 */
-    private fun firstNdefTlvPayload(bytes: ByteArray): ByteArray? {
-        var idx = 0
-        while (idx < bytes.size) {
-            val t = bytes[idx].toInt() and 0xFF
-            if (t == 0x00) { idx++; continue }
-            if (t == 0xFE) return null
-            if (idx + 1 >= bytes.size) return null
-            val b1 = bytes[idx + 1].toInt() and 0xFF
-            val (len, valStart) = if (b1 == 0xFF) {
-                if (idx + 3 >= bytes.size) return null
-                (((bytes[idx + 2].toInt() and 0xFF) shl 8) or (bytes[idx + 3].toInt() and 0xFF)) to (idx + 4)
-            } else {
-                b1 to (idx + 2)
-            }
-            if (t == 0x03) {
-                return if (len > 0 && valStart + len <= bytes.size) bytes.copyOfRange(valStart, valStart + len) else null
-            }
-            idx = valStart + len
-        }
-        return null
     }
 
     // ==================== 1. NFC 贴卡全模式异步路由处理 ====================
@@ -384,34 +332,7 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
 
             when (_uiState.value.activeMode) {
                 ActiveTagMode.READ_INSPECT -> {
-                    var report = c.tagInspector.inspect(tag, userKeys, alias)
-
-                    // 基础读卡即对 M1 卡自动执行全扇区转储：
-                    // 1) 转储结果写入 latestDump，让读取页「扇区数据」区块直接展示扇区内容；
-                    // 2) 从转储扇区离线补全 NDEF 记录，让 AppLaunch/URL 等内容完整显示。
-                    // 转储失败不阻断基础读卡，仅记录警告到状态横幅。
-                    var dumpWarningZh = ""
-                    var autoDump: MifareCardDump? = null
-                    if (report.tagFamily.name.startsWith("MIFARE_CLASSIC")) {
-                        val cooldown = c.loadGovernor.tuningConfig.value.rfAttemptCooldownMs
-                        c.mifareEngine.readFullDumpSuspend(
-                            tag = tag,
-                            dictionaryKeysHex = userKeys,
-                            rfAttemptCooldownMs = cooldown,
-                            authMode = curState.mifareAuthMode,
-                            customKeyConfig = curState.customMifareKeyConfig
-                        ).onSuccess { dump ->
-                            autoDump = dump
-                            // 用转储扇区提取的 NDEF 补全 report（仅在原记录为空或更少时补全，避免覆盖更完整结果）
-                            val dumpNdef = extractNdefFromDump(dump)
-                            if (dumpNdef.isNotEmpty() && report.ndefRecords.size < dumpNdef.size) {
-                                report = report.copy(ndefRecords = dumpNdef)
-                            }
-                        }.onFailure {
-                            dumpWarningZh = " · ⚠️ 扇区转储失败（可稍后重试或手动 M1 转储）"
-                        }
-                    }
-
+                    val report = c.tagInspector.inspect(tag, userKeys, alias)
                     val classEv = CardProductClassifier.classifyInspectedReportDetailed(report)
                     c.historyAndTemplateRepo.recordTagRead(report, overrideCategoryCode = classEv.categoryCode)
                     val multiAssessment = c.loadGovernor.assessMultiSectorEmulation(report)
@@ -445,10 +366,8 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
                             latestMultiSectorAssessment = multiAssessment,
                             latestClassificationEvidence = classEv,
                             latestDecodedAlipayRing = decodedAlipay,
-                            latestDump = autoDump ?: it.latestDump,
                             statusBannerZh = "读取完成 [${classEv.categoryNameZh}]：${report.cardModelDetailZh} (${report.uidColonHex})" +
                                 autoTaskHint +
-                                dumpWarningZh +
                                 (report.transitCardInfo?.let { " · ⚠️ 交通卡严禁修改" } ?: "")
                         )
                     }
@@ -2145,48 +2064,6 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
         }
     }
 
-    /**
-     * 一键自动读卡：无需手动选择卡型。优先感应 13.56MHz 高频卡（M1/NTAG/Ultralight/DESFire/IC 等全部自动识别），
-     * 若未读到且设备支持低频，则自动尝试 125kHz ID 卡。用户只管贴卡，卡型由软件自动判定。
-     */
-    fun autoReadExternalCard() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val drv = c.externalReaderHub.activeDriver
-            if (drv == null) {
-                _uiState.update { it.copy(statusBannerZh = "请先连接外接读卡器（532 / 熊猫 / 654 / 变色龙）") }
-                return@launch
-            }
-            _uiState.update { it.copy(busy = true, statusBannerZh = "正在自动识别卡片（高频优先，无需手动选卡型）...") }
-            // 1) 先试高频（自动识别所有 13.56MHz 卡型）
-            val hfRes = c.externalReaderHub.pollHfCardOnceAndDispatch()
-            if (hfRes.isSuccess) {
-                _uiState.update { it.copy(statusBannerZh = "高频卡片已感应，正在自动解析卡型与内容...") }
-                return@launch
-            }
-            // 2) 高频未读到，若设备支持低频则自动尝试 ID 卡
-            if (drv.model.supportsLf125KhzId) {
-                _uiState.update { it.copy(statusBannerZh = "高频未感应到卡片，自动尝试低频 ID 卡...") }
-                val lfRes = runCatching { drv.scanLfIdCard(LfIdCardFormat.EM410X_125KHZ) }.getOrNull()
-                if (lfRes != null) {
-                    val lfEv = CardProductClassifier.classifyLfIdCardDetailed(lfRes)
-                    c.historyAndTemplateRepo.recordLfIdRead(lfRes, drv.model.displayNameZh)
-                    _uiState.update {
-                        it.copy(
-                            busy = false,
-                            latestLfIdScanResult = lfRes,
-                            latestClassificationEvidence = lfEv,
-                            statusBannerZh = "自动读取成功 [${lfEv.categoryNameZh}]：${lfRes.summaryZh}"
-                        )
-                    }
-                    return@launch
-                }
-                _uiState.update { it.copy(busy = false, statusBannerZh = "贴卡后仍未感应到卡片，请调整卡片位置重试") }
-            } else {
-                _uiState.update { it.copy(busy = false, statusBannerZh = "未感应到高频卡片（${drv.model.displayNameZh} 仅支持 13.56MHz 高频，不支持低频 ID）") }
-            }
-        }
-    }
-
     /** 外接设备专属绝技 1：读取 125kHz ~ 500kHz 低频/偏频门禁 ID 卡 (EM4100 / HID Prox / Viking / 偏频卡) */
     fun scanExternalLfIdCard(format: LfIdCardFormat = LfIdCardFormat.EM410X_125KHZ) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -2307,7 +2184,6 @@ class NfcToolboxViewModel(private val c: AppContainer) : ViewModel() {
     /** 开关「无限制专家模式」（遵循「可提示不参与，但绝不封锁功能」原则：由用户自主接管尾块/特殊卡种底层读写与模拟） */
     fun setUnrestrictedExpertMode(enabled: Boolean) {
         cn.nfctoolbox.protocol.TransitWriteSafetyGuard.globalUnrestrictedExpertMode = enabled
-        viewModelScope.launch { c.preferences.setUnrestrictedExpertMode(enabled) }
         _uiState.update {
             it.copy(
                 unrestrictedExpertMode = enabled,

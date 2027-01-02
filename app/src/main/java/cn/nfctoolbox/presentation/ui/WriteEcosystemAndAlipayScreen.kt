@@ -3,7 +3,6 @@ package cn.nfctoolbox.presentation.ui
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
-import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -790,21 +789,6 @@ private fun CleanCategorizedEcosystemSubScreen(
     var selectedPresetCat by remember(presetsByCategory) {
         mutableStateOf(presetsByCategory.keys.firstOrNull().orEmpty())
     }
-    var presetSearch by remember { mutableStateOf("") }
-    val presetSearchTrim = presetSearch.trim()
-    // 搜索时跨分类全局过滤，否则按当前分类展示
-    val filteredPresets = remember(viewModel.chinaLifestylePresets, presetSearchTrim, selectedPresetCat) {
-        val all = viewModel.chinaLifestylePresets
-        if (presetSearchTrim.isEmpty()) {
-            all.filter { it.categoryZh == selectedPresetCat }
-        } else {
-            all.filter {
-                it.titleZh.contains(presetSearchTrim, ignoreCase = true) ||
-                    it.descriptionZh.contains(presetSearchTrim, ignoreCase = true) ||
-                    it.categoryZh.contains(presetSearchTrim, ignoreCase = true)
-            }
-        }
-    }
 
     if (showInstalledAppPicker) {
         InstalledAppPickerDialog(
@@ -1018,21 +1002,6 @@ private fun CleanCategorizedEcosystemSubScreen(
                         subtitle = "写入标准 DeepLink + 应用包名，对方手机只要装有支付宝/微信/云闪付/网易云即可直接响应",
                         icon = Icons.Outlined.FlashOn
                     )
-                    TextField(
-                        value = presetSearch,
-                        onValueChange = { presetSearch = it },
-                        label = "搜索预设（名称/描述/分类）",
-                        singleLine = true,
-                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        trailingIcon = {
-                            if (presetSearch.isNotEmpty()) {
-                                IconButton(onClick = { presetSearch = "" }) {
-                                    Icon(Icons.Outlined.Close, contentDescription = "清除", modifier = Modifier.size(16.dp))
-                                }
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1045,15 +1014,7 @@ private fun CleanCategorizedEcosystemSubScreen(
                             )
                         }
                     }
-                    val currentList = filteredPresets
-                    if (currentList.isEmpty() && presetSearchTrim.isNotEmpty()) {
-                        Text(
-                            text = "未找到匹配「$presetSearchTrim」的预设",
-                            style = ZeroTheme.typography.caption,
-                            color = colors.contentMuted,
-                            modifier = Modifier.padding(vertical = 6.dp)
-                        )
-                    }
+                    val currentList = presetsByCategory[selectedPresetCat].orEmpty()
                     currentList.chunked(2).forEach { pair ->
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             pair.forEach { preset ->
@@ -1959,31 +1920,11 @@ private fun TagMaintenanceAndBatchSubScreen(
     templates: List<cn.nfctoolbox.data.WriteTemplateEntity>,
     batchState: cn.nfctoolbox.domain.BatchWriteSessionState
 ) {
-    val context = LocalContext.current
     val colors = ZeroTheme.colors
     var mirrorUrl by remember { mutableStateOf(uiState.pendingAsciiMirrorReq.baseUrlWithQueryKey) }
     var ntagPwd4Hex by remember { mutableStateOf("") }
     var ntagPack2Hex by remember { mutableStateOf("0000") }
     var batchTargetCount by remember { mutableStateOf("10") }
-    var ntagBinPath by remember { mutableStateOf("未选择 .bin 文件") }
-    var ntagBinWriteCc by remember { mutableStateOf(true) }
-    var ntagBinApplyLock by remember { mutableStateOf(true) }
-
-    val pickNtagBinLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            val bytes = runCatching {
-                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            }.getOrNull()
-            if (bytes != null && bytes.isNotEmpty()) {
-                ntagBinPath = uri.lastPathSegment ?: "已载入 .bin (${bytes.size}B)"
-                viewModel.prepareNtagRawBinWrite(bytes, writeCcPage3 = ntagBinWriteCc, applyLockBytesLast = ntagBinApplyLock)
-            } else {
-                Toast.makeText(context, "无法读取所选 .bin 文件", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -2116,59 +2057,6 @@ private fun TagMaintenanceAndBatchSubScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
-                }
-            }
-        }
-
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SectionHeader(
-                        title = "Amiibo / NTAG 原始 .bin 镜像烧录（跨硬件模拟·白卡制卡）",
-                        subtitle = "载入标准 NTAG213/215/216 .bin 镜像，防变砖安全烧录到空白 NTAG 白卡（支持 Amiibo 模型）",
-                        icon = Icons.Outlined.Star
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = ntagBinPath,
-                            style = ZeroTheme.typography.caption,
-                            color = if (ntagBinPath == "未选择 .bin 文件") colors.contentMuted else colors.success,
-                            modifier = Modifier.weight(1f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        TextButton(
-                            text = "选择 .bin",
-                            onClick = { pickNtagBinLauncher.launch(arrayOf("*/*")) }
-                        )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        ZeroBoolCheckbox(
-                            checked = ntagBinWriteCc,
-                            onCheckedChange = { ntagBinWriteCc = it },
-                            label = "写 CC 页"
-                        )
-                        ZeroBoolCheckbox(
-                            checked = ntagBinApplyLock,
-                            onCheckedChange = { ntagBinApplyLock = it },
-                            label = "最后写锁定位"
-                        )
-                    }
-                    uiState.latestNtagBinInspection?.let { info ->
-                        Text(
-                            text = info.summaryZh,
-                            style = ZeroTheme.typography.caption,
-                            color = colors.contentMuted
-                        )
-                    }
-                    TextButton(
-                        text = "贴卡烧录 .bin",
-                        variant = ButtonVariant.Primary,
-                        onClick = {
-                            viewModel.switchMode(ActiveTagMode.NTAG_WRITE_RAW_BIN)
-                        },
-                        enabled = uiState.pendingNtagRawBinBytes != null
-                    )
                 }
             }
         }
